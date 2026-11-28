@@ -104,7 +104,7 @@ Expired collateral fails the `quote` check. While Intel's service and Phala's ca
 - A listing of another chute, or an instance called with a chute other than the one it was listed for.
 - `stream` with any value but `false`: the answer comes whole.
 
-Pass `call` the `listing` the instance was checked from. Without it, `call` fetches a new listing, and since Chutes lists a few instances at random, the checked one may be missing; the error says what to do.
+In practice: list, check an instance the listing names, and call it with that listing within the listing's minute. A check takes about 5 to 30 seconds. The check stands for an hour, but Chutes names a few instances at random in each listing, so a later call may find the checked instance missing. `call` then lists again, three listings in all (Chutes allows ten a minute), writing each into the `listing` it was given. When none of them names the instance, list again and check an instance that listing names.
 
 Chutes bills a call once its instance has answered it. An answer that cannot be decrypted has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
 

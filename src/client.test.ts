@@ -158,12 +158,31 @@ describe("a call", () => {
     expect(listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces).toHaveLength(5);
   });
 
-  it("tells apart a listing without the instance, an empty listing, and nonces that expire before use", async () => {
+  it("lists again until a listing names the checked instance, three listings in all, and keeps each in the caller's listing", async () => {
+    const { chutes, calls } = await ready();
+    const spent = { chute: CHUTE, instances: [], until: chutes.state.clock + 30_000 };
+    chutes.state.namedNext = [["inst-b"], ["inst-b"], ["inst-a", "inst-b"]];
+    expect((await calls({ listing: spent })).toString("utf8")).toBe(ANSWER);
+    expect(chutes.state.listings).toBe(3);
+    expect(spent.instances.map(({ instance: id }) => id)).toEqual(["inst-a", "inst-b"]);
+    chutes.state.namedNext = [["inst-b"], [], ["inst-a"]];
+    await expect(calls()).rejects.toThrow(`Chutes lists no instance of chute ${CHUTE} now: try again later.`);
+  });
+
+  it("says, after three listings that leave out the checked instance, that a check stands for an hour and what to do", async () => {
     const { chutes, calls } = await ready();
     chutes.state.named = ["inst-b"];
-    await expect(calls()).rejects.toThrow(`No listing was passed, and the one fetched for chute ${CHUTE} does not include instance inst-a (Chutes lists a few instances at random): pass the listing the instance was checked from.`);
+    await expect(calls()).rejects.toThrow(`Chutes did not name instance inst-a in 3 listings for chute ${CHUTE}. A check stands for an hour, but Chutes names a few instances at random in each listing: list again, check an instance that listing names, and pass the listing to call.`);
+    expect(chutes.state.listings).toBe(3);
     const spent = { chute: CHUTE, instances: [], until: chutes.state.clock + 30_000 };
-    await expect(calls({ listing: spent })).rejects.toThrow(`The new listing for chute ${CHUTE} does not include instance inst-a (Chutes lists a few instances at random): list again, or check an instance it includes.`);
+    await expect(calls({ listing: spent })).rejects.toThrow(`Chutes did not name instance inst-a in 3 listings for chute ${CHUTE}. A check stands for an hour, but Chutes names a few instances at random in each listing: check an instance the latest listing names; the listing passed to call now holds it.`);
+    expect(chutes.state.listings).toBe(6);
+    expect(spent.instances.map(({ instance: id }) => id)).toEqual(["inst-b"]);
+    expect(chutes.state.invoked).toEqual([]);
+  });
+
+  it("tells apart an empty listing and nonces that expire before use", async () => {
+    const { chutes, calls } = await ready();
     chutes.state.named = [];
     await expect(calls()).rejects.toThrow(`Chutes lists no instance of chute ${CHUTE} now: try again later.`);
     chutes.state.named = undefined;

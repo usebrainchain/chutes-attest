@@ -23,6 +23,9 @@ const CALL_MS = 120_000;
 const NONCE_LIFE_S = 60;
 const NONCE_MARGIN_MS = 10_000;
 // A check is good for an hour: Chutes moves and restarts instances.
+// Chutes names a few instances at random in each listing, so one that leaves out the checked instance is asked for
+// again, three in all for a call: Chutes allows ten listings a minute.
+const LISTINGS_PER_CALL = 3;
 const CHECK_LIFE_MS = 3_600_000;
 
 export interface Listing {
@@ -145,15 +148,17 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   if (stream !== undefined && stream !== false) throw new TypeError("Streaming is not supported: leave stream out or set it to false.");
   const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
   let listed = entry(listing);
-  if (!listed?.nonces.length) {
+  for (let listings = 0; !listed?.nonces.length; listings += 1) {
+    if (listings === LISTINGS_PER_CALL) {
+      const next = listing ? "check an instance the latest listing names; the listing passed to call now holds it" : "list again, check an instance that listing names, and pass the listing to call";
+      throw new Error(`Chutes did not name instance ${instance} in ${LISTINGS_PER_CALL} listings for chute ${chute}. A check stands for an hour, but Chutes names a few instances at random in each listing: ${next}.`);
+    }
     const fresh = await listInstances({ auth, chute, fetch: get, now });
     // The caller's listing takes the new nonces, so the calls after this one use them too.
     if (listing) Object.assign(listing, fresh);
     if (fresh.until <= now()) throw new Error("Chutes' nonces expire before they can be used: check that this machine's clock matches Chutes'.");
     if (fresh.instances.length === 0) throw new Error(`Chutes lists no instance of chute ${chute} now: try again later.`);
     listed = fresh.instances.find((one) => one.instance === instance);
-    if (!listed && listing) throw new Error(`The new listing for chute ${chute} does not include instance ${instance} (Chutes lists a few instances at random): list again, or check an instance it includes.`);
-    if (!listed) throw new Error(`No listing was passed, and the one fetched for chute ${chute} does not include instance ${instance} (Chutes lists a few instances at random): pass the listing the instance was checked from.`);
   }
   // A new key is a new enclave under the old name: what was checked is gone, and a request sealed to it would not open.
   if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again.`);
