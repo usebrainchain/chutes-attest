@@ -9,14 +9,19 @@ if (!process.env.CHUTES_API_KEY) {
 }
 const auth = { key: process.env.CHUTES_API_KEY };
 
-const chute = await chuteOf(model);
-const listing = await listInstances({ auth, chute });
-const [first] = listing.instances;
-if (!first) throw new Error(`Chutes listed no instance of ${model}`);
-const checked = await checkInstance({ auth, instance: first.instance, e2eKey: first.e2eKey });
-for (const { id, passed, detail } of checked.checks) console.log(`${passed ? "pass" : "fail"} ${id.padEnd(12)} ${detail}`);
-if (!checked.passed) process.exit(1);
+try {
+  const chute = await chuteOf(model);
+  const listing = await listInstances({ auth, chute });
+  const [first] = listing.instances;
+  if (!first) throw new Error(`Chutes lists no instance of ${model} now`);
+  const checked = await checkInstance({ auth, instance: first.instance, e2eKey: first.e2eKey });
+  for (const { id, passed, detail } of checked.checks) console.log(`${passed ? "pass" : "fail"} ${id.padEnd(12)} ${detail}`);
+  if (!checked.passed) process.exit(1);
 
-const bytes = await call({ auth, chute, checked, listing, body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 } });
-const { choices, usage } = JSON.parse(bytes.toString("utf8"));
-console.log(`instance ${checked.instance} answered:`, JSON.stringify(choices[0].message.content ?? choices[0].message.reasoning_content), usage);
+  const bytes = await call({ auth, chute, checked, listing, body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 } });
+  const { choices, usage } = JSON.parse(bytes.toString("utf8"));
+  console.log(`instance ${checked.instance} answered:`, JSON.stringify(choices[0].message.content ?? choices[0].message.reasoning_content), usage);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
+}
