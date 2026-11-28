@@ -113,10 +113,28 @@ describe("a call", () => {
     expect(chutes.state.listings + chutes.state.invoked.length + failed.chutes.state.invoked.length).toBe(0);
   });
 
-  it("says why when Chutes no longer lists the instance, refuses the call or has no balance", async () => {
+  it("writes a listing it asked for back into the one it was given, so ten nonces cost one listing", async () => {
     const { chutes, calls } = await ready();
-    chutes.state.instances.delete("inst-a");
-    await expect(calls()).rejects.toThrow(`Chutes does not list instance inst-a for chute ${CHUTE} now`);
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    for (let i = 0; i < 15; i += 1) await calls({ listing });
+    expect(chutes.state.listings).toBe(2);
+    expect(new Set(chutes.state.invoked.map(({ nonce }) => nonce)).size).toBe(15);
+    expect(listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces).toHaveLength(5);
+  });
+
+  it("says apart a listing that names other instances, one that names none, and nonces that lapse before they can be used", async () => {
+    const { chutes, calls } = await ready();
+    chutes.state.named = ["inst-b"];
+    await expect(calls()).rejects.toThrow("Chutes names a few instances at random, and this listing does not name instance inst-a: list again, or check an instance it names");
+    chutes.state.named = [];
+    await expect(calls()).rejects.toThrow(`Chutes lists no instance for chute ${CHUTE} now`);
+    chutes.state.named = undefined;
+    chutes.state.expiry = () => ({ nonce_expires_in: 5 });
+    await expect(calls()).rejects.toThrow("Chutes' nonces lapse before they can be used: check this machine's clock against Chutes'");
+    expect(chutes.state.invoked).toEqual([]);
+  });
+
+  it("says why when Chutes refuses the call or has no balance", async () => {
     const second = await ready();
     second.chutes.state.answers.set("inst-a", refusal(429, "Too many requests"));
     await expect(second.calls()).rejects.toThrow("instance inst-a answered 429: Too many requests");

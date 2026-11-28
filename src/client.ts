@@ -99,8 +99,15 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   if ((body as { stream?: unknown }).stream === true) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
   const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
   let listed = entry(listing);
-  if (!listed?.nonces.length) listed = entry(await listInstances({ auth, chute, fetch: get, now }));
-  if (!listed) throw new Error(`Chutes does not list instance ${instance} for chute ${chute} now`);
+  if (!listed?.nonces.length) {
+    const fresh = await listInstances({ auth, chute, fetch: get, now });
+    // The caller's listing takes the new nonces, so the calls after this one use them too.
+    if (listing) Object.assign(listing, fresh);
+    if (fresh.until <= now()) throw new Error("Chutes' nonces lapse before they can be used: check this machine's clock against Chutes'");
+    if (fresh.instances.length === 0) throw new Error(`Chutes lists no instance for chute ${chute} now`);
+    listed = fresh.instances.find((one) => one.instance === instance);
+    if (!listed) throw new Error(`Chutes names a few instances at random, and this listing does not name instance ${instance}: list again, or check an instance it names`);
+  }
   // A new key is a new enclave under the old name: what was checked is gone, and a request sealed to it would not open.
   if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again`);
   const token = listed.nonces.shift();

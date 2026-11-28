@@ -110,6 +110,8 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
     hotkeys: new Set<string>(),
     broke: false,
     instances: new Map(ids.map((id) => [id, instance(id)])),
+    /** The instances a listing names, where it is not the first five. */
+    named: undefined as string[] | undefined,
     /** The key a listing names an instance with, where it is not the enclave's own. */
     listedKeys: new Map<string, string>(),
     /** What an instance answers a call with, where it is not the answer sealed to the reply key. */
@@ -135,7 +137,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
       nonce_expires_in: 60,
       nonce_expires_at: Math.floor(issued / 1000) + 60,
       ...state.expiry?.(issued),
-      instances: [...state.instances.keys()].slice(0, 5).map((id) => {
+      instances: (state.named ?? [...state.instances.keys()].slice(0, 5)).map((id) => {
         const nonces = Array.from({ length: 10 }, () => randomBytes(24).toString("base64url"));
         for (const nonce of nonces) state.nonces.set(nonce, { instance: id, at: issued });
         return { instance_id: id, e2e_pubkey: state.listedKeys.get(id) ?? state.instances.get(id)!.e2eKey, nonces };
