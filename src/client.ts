@@ -18,6 +18,8 @@ const NONCE_MARGIN_MS = 10_000;
 const CHECK_LIFE_MS = 3_600_000;
 
 export interface Listing {
+  /** The chute the instances serve. A call for another chute does not take this listing. */
+  chute: string;
   /** The instances Chutes listed with a well-formed key, each with the single-use nonces it issued for calls to it. */
   instances: { instance: string; e2eKey: string; nonces: string[] }[];
   /** When the nonces stop being used: ten seconds before the earlier of the two times Chutes gives, counted from the asking. */
@@ -64,7 +66,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
   const listed = (Array.isArray(instances) ? instances : []).flatMap(({ instance_id: instance, e2e_pubkey: e2eKey, nonces }) =>
     typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [],
   );
-  return { instances: listed, until };
+  return { chute, instances: listed, until };
 }
 
 export interface CallOptions {
@@ -94,6 +96,8 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   const kept = checkOf(checked);
   if (!kept) throw new TypeError("checked is not a result of checkInstance: pass the object it returned");
   const { instance, e2eKey } = kept;
+  if (!ID.test(chute) || !ID.test(instance)) throw new TypeError(`"${ID.test(chute) ? instance : chute}" is not an id as Chutes issues them.`);
+  if (listing && listing.chute !== chute) throw new TypeError(`The listing is for chute ${String(listing.chute)}, not ${chute}.`);
   if (!kept.passed) throw new Error(`instance ${instance} did not pass its checks`);
   if (now() - kept.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
   // The servers behind Chutes read "true", 1 and "yes" as true too, and a streamed answer would not open here.
@@ -114,6 +118,7 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again`);
   const token = listed.nonces.shift();
   if (!token) throw new Error(`Chutes issued no nonce for instance ${instance}`);
+  if (!ID.test(token)) throw new TypeError("The listing holds a nonce Chutes would not issue.");
 
   const sealed = seal(e2eKey, body);
   const url = `${CHUTES_API}/e2e/invoke`;

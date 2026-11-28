@@ -115,6 +115,16 @@ describe("a call", () => {
     expect(failed.chutes.state.listings + failed.chutes.state.invoked.length).toBe(0);
   });
 
+  it("takes no chute id or nonce Chutes would not issue, and no listing of another chute", async () => {
+    const { chutes, calls } = await ready();
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    await expect(calls({ chute: "../../users/me x", listing })).rejects.toThrow(TypeError);
+    await expect(calls({ chute: "chute-2", listing })).rejects.toThrow(new TypeError(`The listing is for chute ${CHUTE}, not chute-2.`));
+    listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces.unshift("a nonce\r\nx-injected: 1");
+    await expect(calls({ listing })).rejects.toThrow(new TypeError("The listing holds a nonce Chutes would not issue."));
+    expect(chutes.state.invoked).toEqual([]);
+  });
+
   it("writes a listing it asked for back into the one it was given, so ten nonces cost one listing", async () => {
     const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
