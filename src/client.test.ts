@@ -54,9 +54,10 @@ describe("a listing", () => {
     expect((await listed()).until).toBeLessThan(chutes.state.clock);
   });
 
-  it("is refused for a chute id Chutes would not issue, before any request, and says when the account has no balance", async () => {
+  it("is refused for a chute id Chutes would not issue, or a key that is not a string, before any request, and says when the account has no balance", async () => {
     const chutes = world();
     for (const chute of ["../users/me", "a b", ""]) await expect(listInstances({ auth: KEY, chute, fetch: chutes.fetch })).rejects.toThrow(TypeError);
+    for (const key of [undefined, 1234, null]) await expect(listInstances({ auth: { key } as unknown as Auth, chute: CHUTE, fetch: chutes.fetch }), String(key)).rejects.toThrow(new TypeError("auth.key must be the API key, as a string."));
     expect(chutes.state.listings).toBe(0);
     chutes.state.broke = true;
     await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow("Chutes refuses for lack of balance");

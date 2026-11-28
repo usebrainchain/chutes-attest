@@ -15,6 +15,8 @@ const stamp = nonces();
 /** The headers that authorize one request: the key, or a btauth/1 signature over this method, target and body, made anew for every attempt. */
 export function authorize(auth: Auth, method: string, url: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
   if ("key" in auth) {
+    // A key read from an unset variable would otherwise go out as "Bearer undefined".
+    if (typeof auth.key !== "string") throw new TypeError("auth.key must be the API key, as a string.");
     // fetch puts a header it refuses into its error, so a key with a line break would end up in logs.
     if (!/^[\x21-\x7e]+$/.test(auth.key)) throw new TypeError("The API key must be one token of printable ASCII characters, with no space or line break.");
     return { authorization: `Bearer ${auth.key}` };
