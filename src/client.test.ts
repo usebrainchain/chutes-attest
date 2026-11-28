@@ -106,11 +106,13 @@ describe("a call", () => {
     const failed = await ready(["inst-a"], { quote: (quote) => (quote.debug = true) });
     await expect(failed.calls()).rejects.toThrow("instance inst-a did not pass its checks");
     const { chutes, calls } = await ready();
-    await expect(calls({ body: { ...ASKED, stream: true } })).rejects.toThrow(TypeError);
+    for (const stream of [true, "true", 1, "yes", null]) await expect(calls({ body: { ...ASKED, stream } }), String(stream)).rejects.toThrow(TypeError);
+    expect((await calls({ body: { ...ASKED, stream: false } })).toString("utf8")).toBe(ANSWER);
     chutes.state.clock += 3_600_001;
     await expect(calls()).rejects.toThrow("instance inst-a was checked more than an hour ago: check it again");
     await expect(call({ ...failed.options })).rejects.toThrow("instance inst-a did not pass its checks");
-    expect(chutes.state.listings + chutes.state.invoked.length + failed.chutes.state.invoked.length).toBe(0);
+    expect(chutes.state.invoked).toHaveLength(1);
+    expect(failed.chutes.state.listings + failed.chutes.state.invoked.length).toBe(0);
   });
 
   it("writes a listing it asked for back into the one it was given, so ten nonces cost one listing", async () => {

@@ -96,7 +96,9 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   const { instance, e2eKey } = kept;
   if (!kept.passed) throw new Error(`instance ${instance} did not pass its checks`);
   if (now() - kept.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
-  if ((body as { stream?: unknown }).stream === true) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
+  // The servers behind Chutes read "true", 1 and "yes" as true too, and a streamed answer would not open here.
+  const { stream } = body as { stream?: unknown };
+  if (stream !== undefined && stream !== false) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
   const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
   let listed = entry(listing);
   if (!listed?.nonces.length) {
