@@ -8,7 +8,7 @@ This package is independent. It is not made or endorsed by Chutes.
 
     npm i @brainchain/chutes-attest
 
-Node 22 or later.
+Node 22 or later. The package is ESM; CommonJS can `require()` it on Node 22.12 or later.
 
 ## Use
 
