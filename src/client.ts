@@ -130,6 +130,8 @@ export function call(options: CallOptions): Promise<Buffer> {
 /** `call` on the tests' clock. */
 export async function send({ auth, chute, checked, body, listing, timeoutMs = CALL_MS, fetch: get = fetch }: CallOptions, now: () => number): Promise<Buffer> {
   checkAuth(auth);
+  // AbortSignal.timeout takes at most 2^32 - 1 milliseconds.
+  if (typeof timeoutMs !== "number" || !(timeoutMs > 0 && timeoutMs <= 4_294_967_295)) throw new TypeError("The timeoutMs option must be a positive number of milliseconds, at most 4294967295.");
   const kept = checkOf(checked);
   if (!kept) throw new TypeError("The checked option is not an object checkInstance returned: pass that object, not a copy.");
   const { instance, e2eKey } = kept;

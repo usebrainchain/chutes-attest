@@ -208,7 +208,8 @@ describe("a call", () => {
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     const nonces = listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces;
     await expect(calls({ listing, body: { ...ASKED, seed: 7n } })).rejects.toThrow(TypeError);
-    await expect(calls({ listing, timeoutMs: -1 })).rejects.toThrow(RangeError);
+    const timeout = new TypeError("The timeoutMs option must be a positive number of milliseconds, at most 4294967295.");
+    for (const timeoutMs of [-1, 0, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 32, "1000"]) await expect(calls({ listing, timeoutMs: timeoutMs as number }), String(timeoutMs)).rejects.toThrow(timeout);
     expect(nonces).toHaveLength(10);
     chutes.state.answers.set("inst-a", () => Response.json({ detail: [{ loc: ["body", "messages"], msg: "Field required", type: "missing" }] }, { status: 422 }));
     await expect(calls({ listing })).rejects.toThrow('Chutes answered 422 for the call to instance inst-a: [{"loc":["body","messages"],"msg":"Field required","type":"missing"}].');
