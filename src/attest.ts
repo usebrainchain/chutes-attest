@@ -251,6 +251,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   if (!ID.test(instance)) throw new TypeError(`The instance id "${instance}" is not valid: Chutes ids are letters, digits, _ and -, at most 64 of them.`);
   if (!isE2eKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64: pass the e2eKey listInstances gave for it.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");
+  const given = measurements !== undefined;
   measurements ??= await read<Measurement[]>(get, `${CHUTES_API}/servers/tdx/measurements`, {}, { service: "Chutes", resource: "the measurements" }, READ_MS);
   if (!Array.isArray(measurements)) throw new Error("Chutes' reply for the measurements is not a list.");
   const at = now();
@@ -290,7 +291,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
     { id: "quote", passed: true, detail: "signed to Intel's root" },
     { id: "tcb", passed: status === "UpToDate" && advisories.length === 0, detail: `${status}${advisories.length > 0 ? `, advisories ${advisories.join(", ")}` : ""}` },
     { id: "debug", passed: !report.debug, detail: report.debug ? "the enclave runs in debug mode" : "off" },
-    { id: "measurements", passed: Boolean(measurement), detail: measurement ? `${String(measurement.name)}, version ${String(measurement.version)}` : "MRTD and RTMRs match none of the measurements Chutes publishes" },
+    { id: "measurements", passed: Boolean(measurement), detail: measurement ? `${String(measurement.name)}, version ${String(measurement.version)}` : `MRTD and RTMRs match none of the measurements ${given ? "given" : "Chutes publishes"}` },
     binds
       ? { id: "binding", passed: true, detail: "report data matches the hash of the nonce and the instance's key" }
       : { id: "binding", passed: false, detail: `the quote's report data begins ${reportData.subarray(0, 4).toString("hex")}, but the hash of the nonce and this key begins ${bound.subarray(0, 4).toString("hex")}: the key may belong to another instance` },

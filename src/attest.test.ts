@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { checkInstance, CHUTES_API, examine, NVIDIA_ATTESTATION, verifyQuote, type Check, type Quote } from "./attest.js";
 import type { Collateral as Exported } from "./index.js";
-import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
+import { certificate, forger, host, instance, MEASUREMENT, NOON, OLDER, sha256, stranger, world, type Bend } from "./fixtures/world.js";
 
 const KEY = { key: "cpk-test" };
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -216,6 +216,15 @@ describe("an instance's checks", () => {
     expect(checked.passed).toBe(false);
     expect(checked.record.verdict.verified).toBe(false);
     expect(checked.checks.filter((one) => !one.passed).map(({ id, detail }) => `${id}: ${detail}`)).toEqual([expect.stringMatching(failed)]);
+  });
+
+  it("fail measurements against a given list that holds no match, and say the list was the one given", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    for (const measurements of [[], [OLDER]]) {
+      const checked = await examine({ auth: KEY, instance: "inst-a", e2eKey, measurements, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
+      expect(checked.checks.find(({ id }) => id === "measurements")).toEqual({ id: "measurements", passed: false, detail: "MRTD and RTMRs match none of the measurements given" });
+    }
   });
 
   it("return a result frozen all the way down, the record included", async () => {

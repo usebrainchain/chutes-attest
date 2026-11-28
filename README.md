@@ -57,7 +57,7 @@ The seed file holds the 32 bytes as `0x` followed by 64 hex digits; it is not a 
 ## API
 
 - `auth`: `{ key: "<API key>" }`, or `{ hotkey, receiver? }` with a hotkey from `hotkey(seed)`. `receiver` defaults to `CHUTES_SERVICE_HOTKEY`, Chutes' service hotkey. Any other value is refused before a request is made, and an API key or seed is never repeated in the error.
-- `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, fetch? })`: returns a frozen `Checked` (`{ instance, e2eKey, passed, checks, record, at }`). Its nonce, clock and quote verification cannot be overridden.
+- `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, fetch? })`: returns a frozen `Checked` (`{ instance, e2eKey, passed, checks, record, at }`). `measurements`, when given, replaces the list Chutes publishes: `Measurement` entries of `{ name, version, mrtd, rtmr0, rtmr1, rtmr2, rtmr3 }`, the hashes in hex. Its nonce, clock and quote verification cannot be overridden.
 - `listInstances({ auth, chute, fetch?, now? })`: returns a `Listing`, `{ chute, instances: [{ instance, e2eKey, nonces }], until }`. `until` is when the nonces stop being used, in milliseconds since the epoch.
 - `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: returns the decrypted answer as a Buffer.
 - `chuteOf(model, { fetch? })`: returns the chute id serving `model` on Chutes' model list. Throws when Chutes does not serve it from an enclave.
