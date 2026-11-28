@@ -18,26 +18,31 @@ With the API key of a Chutes account:
 import { call, checkInstance, chuteOf, listInstances } from "@brainchain/chutes-attest";
 
 const model = "Qwen/Qwen3.8-27B-TEE";
+if (!process.env.CHUTES_API_KEY) throw new Error("set CHUTES_API_KEY");
 const auth = { key: process.env.CHUTES_API_KEY };
 const chute = await chuteOf(model);
 const listing = await listInstances({ auth, chute });
-const { instance, e2eKey } = listing.instances[0];
-const checked = await checkInstance({ auth, instance, e2eKey });
+const [first] = listing.instances;
+if (!first) throw new Error(`Chutes lists no instance of ${model} now`);
+const checked = await checkInstance({ auth, instance: first.instance, e2eKey: first.e2eKey });
 if (!checked.passed) throw new Error(checked.checks.filter((check) => !check.passed).map((check) => `${check.id}: ${check.detail}`).join("; "));
 const bytes = await call({ auth, chute, checked, listing, body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 } });
 console.log(JSON.parse(bytes.toString("utf8")).choices[0].message);
 ```
 
-Paid in Gamma by a Bittensor hotkey, from its 32-byte seed, every request is signed with btauth/1 for Chutes' service hotkey and no key is sent:
+To pay in Gamma, pass a Bittensor hotkey's 32-byte seed. Every request is then signed with btauth/1 for Chutes' service hotkey, and no API key is sent:
 
 ```js
 import { readFileSync } from "node:fs";
 import { call, checkInstance, chuteOf, hotkey, listInstances } from "@brainchain/chutes-attest";
 
-const seed = Buffer.from(readFileSync(process.env.HOTKEY_SEED_FILE, "utf8").trim().slice(2), "hex");
-const auth = { hotkey: hotkey(seed) };
+const text = readFileSync(process.env.HOTKEY_SEED_FILE, "utf8").trim();
+if (!/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error("the file must hold the hotkey's 32-byte seed in hex, 0x-prefixed");
+const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
 // From here on, the same calls as above.
 ```
+
+The seed is the 32 bytes as `0x` and 64 hex digits, not a Bittensor keyfile. A Bittensor wallet keeps it as `secretSeed` in the hotkey's file, `~/.bittensor/wallets/<wallet>/hotkeys/<hotkey>`, which is JSON. Getting it from a mnemonic is out of scope here: `btcli wallet regen-hotkey` writes such a file from one.
 
 `examples/api-key.mjs` and `examples/gamma.mjs` run these against Chutes and print every check.
 
@@ -53,9 +58,9 @@ const auth = { hotkey: hotkey(seed) };
 | `measurements` | MRTD and RTMR0 to RTMR3, the quote's hashes of the firmware, kernel and software the enclave booted, equal one entry of the measurements Chutes publishes at `https://api.chutes.ai/servers/tdx/measurements`. |
 | `binding` | The first 32 bytes of the quote's report data are the SHA-256 of the nonce and the instance's key, so the quote was made now, for that key. |
 | `sender` | The evidence is signed by a key whose hash is the second 32 bytes of the report data, and the signed body holds the same nonce, quote and GPU evidence. |
-| `gpu` | NVIDIA's attestation service passes the GPU evidence for the same nonce. Its token is ES384, signed by a key NVIDIA publishes, current, and covers every GPU the evidence names; each GPU's result says its measurements match, its report answers the nonce, secure boot is on and debug is off. |
+| `gpu` | NVIDIA's attestation service passes the GPU evidence for the hash the `binding` check compares, the SHA-256 of the nonce and the instance's key. Its token is ES384, by an EC P-384 key, signed by a key NVIDIA publishes, current, and covers every GPU the evidence names; each GPU's result says its measurements match, its report answers the nonce, secure boot is on and debug is off. |
 
-The checks run in that order, and NVIDIA is asked only about evidence the enclave's key signed. `checkInstance` throws when a check could not be made because Chutes, Intel or NVIDIA did not answer, which says nothing about the instance. It returns the checks and the evidence record: the nonce, the instance and its key, the quote, GPU evidence, certificate, signature and signed body as Chutes sent them, NVIDIA's reply, the matched measurement, the TCB status, the verdict and when the evidence was fetched.
+The checks run in that order. A failed `quote` ends them, and any other failure leaves NVIDIA unasked, so `checks` holds 1, 6 or 7 entries. NVIDIA is asked only about evidence the enclave's key signed, and NVIDIA refusing that evidence fails `gpu`. `checkInstance` throws when a check could not be made because Chutes, Intel or NVIDIA did not answer, timed out, was busy or sent something that is not JSON; the error names the service and keeps the cause. That says nothing about the instance. It returns the checks and the evidence record: the nonce, the instance and its key, the quote, GPU evidence, certificate, signature and signed body as Chutes sent them, NVIDIA's reply, the matched measurement, the TCB status, the verdict and when the evidence was fetched.
 
 A measurement names a server profile, such as `8xpro_6000`, and an instance may use only some of that server's GPUs: NVIDIA judges the ones the instance has.
 
@@ -65,13 +70,17 @@ Collateral past its date fails the `quote` check. While Intel's service and Phal
 
 `listInstances` asks Chutes which instances serve a chute. It names a few, picked at random, each with its key and ten single-use nonces. An instance listed with anything but a well-formed ML-KEM-768 key is passed over. The nonces are used until ten seconds before the earlier of the two times Chutes gives for them, `nonce_expires_in` counted from the asking and `nonce_expires_at`.
 
-`call` takes a nonce for the checked instance, seals the request (ML-KEM-768, HKDF-SHA256, ChaCha20-Poly1305), sends it to `https://api.chutes.ai/e2e/invoke` and opens the reply under the one-time key it sent inside the request. It refuses:
+`call` takes a nonce for the checked instance, seals the request (ML-KEM-768, HKDF-SHA256, ChaCha20-Poly1305), sends it to `https://api.chutes.ai/e2e/invoke` and opens the reply under the one-time key it sent inside the request. When the instance list it is given as `listing` has no nonce left for the instance, or has lapsed, it asks for a new list and writes it into that object, so the calls after it use the new nonces too. It refuses:
 
+- anything but the object `checkInstance` returned. That object is frozen, and `call` reads what was checked from its own record of it, so a copy, an edited one or one that went through JSON is refused;
 - an instance that did not pass its checks, or was checked more than an hour ago;
 - an instance Chutes now lists under a key other than the one checked, since a new key is a new enclave under the old name;
-- `stream: true`. The answer comes whole.
+- an instance list of another chute;
+- `stream` with any value but `false`. The answer comes whole.
 
-Chutes bills a call once its instance has answered. An answer that does not open has been billed, and a refusal before that costs nothing.
+When a new list does not name the instance, the error says so: Chutes names a few at random, so asking again may name it. When the nonces it gives lapse before they can be used, the error says to check the clock against Chutes'.
+
+Chutes bills a call once its instance has answered. An answer that does not open has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
 
 ## What is not checked
 
@@ -91,11 +100,13 @@ Chutes bills a call once its instance has answered. An answer that does not open
 
 ## API
 
-- `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, nonce?, fetch?, now? })`: the checks and the evidence record.
-- `verifyQuote(quote, { collateral?, now? })`: a TDX quote verified to Intel's root, or why it does not verify.
-- `listInstances({ auth, chute, fetch?, now? })`, `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch?, now? })` and `chuteOf(model)`, which reads the chute behind a model from `https://llm.chutes.ai/v1/models` and refuses one Chutes does not serve from an enclave.
+- `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, fetch? })`: the checks and the evidence record, frozen. Its nonce, its clock and Intel's verification cannot be set from outside.
+- `verifyQuote(quote, { collateral?, now? })`: a TDX quote verified to Intel's root, or why it does not verify. `now` is a function returning milliseconds, as everywhere else.
+- `listInstances({ auth, chute, fetch?, now? })`: `{ chute, instances, until }`. `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: the answer's bytes. `chuteOf(model, { fetch? })`: the chute behind a model on `https://llm.chutes.ai/v1/models`, refusing one Chutes does not serve from an enclave.
+- `fetch` carries the requests to Chutes and NVIDIA. Intel's collateral is fetched by `@phala/dcap-qvl` with the global `fetch`, from Intel's service and then Phala's cache, 30 seconds each; when both fail, the error holds both reasons.
 - `seal(e2eKey, body)` and `open(blob, replyKey)`: the encrypted route's framing. `isKey(text)`: the FIPS 203 key check.
-- `hotkey(seed)`, `signed(hotkey, request)` and `payload(request, sender)`: btauth/1, as at bittensor.com/docs/guides/signed-requests, with sr25519 in Substrate's signing context. `auth` is `{ key }` or `{ hotkey, receiver? }`; the receiver is Chutes' service hotkey, `CHUTES_SERVICE_HOTKEY`, unless it is given.
+- `hotkey(seed)`, `signed(hotkey, request)` and `payload(request, sender)`: btauth/1, as at bittensor.com/docs/guides/signed-requests, with sr25519 in Substrate's signing context. `isSs58(text)`: whether a text is an ss58 address, checksum included. `auth` is `{ key }`, the key as a string, or `{ hotkey, receiver? }`; the receiver is Chutes' service hotkey, `CHUTES_SERVICE_HOTKEY`, unless it is given.
+- `CHUTES_API`, `CHUTES_MODELS` and `NVIDIA`: the services' base addresses. The `Collateral` type is `@phala/dcap-qvl`'s.
 
 ## Test
 
