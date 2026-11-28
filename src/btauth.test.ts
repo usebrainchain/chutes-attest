@@ -87,13 +87,13 @@ describe("btauth/1", () => {
     // A seed for this test alone.
     const hex = "01".repeat(32);
     const mistakes: [unknown, string][] = [
-      [Buffer.from(`0x${hex}`, "hex"), 'hotkey takes a 32-byte seed, not 0 bytes. Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first.'],
-      [Buffer.from(`0x${hex}`), `hotkey takes a 32-byte seed, not 66 bytes. These are the seed's hex digits as text: decode them with Buffer.from(text.replace(/^0x/, ""), "hex").`],
-      [Buffer.from(hex), `hotkey takes a 32-byte seed, not 64 bytes. These are the seed's hex digits as text: decode them with Buffer.from(text.replace(/^0x/, ""), "hex").`],
-      [Buffer.from(JSON.stringify({ secretSeed: `0x${hex}`, ss58Address: ALICE })), `hotkey takes a 32-byte seed, not 148 bytes. A Bittensor hotkey file is JSON, and the seed is its secretSeed.`],
-      [Buffer.from("bottom drive obey lake curtain smoke basket hold race lonely fit walk"), "hotkey takes a 32-byte seed, not 69 bytes."],
-      [`0x${hex}`, 'hotkey takes the seed\'s 32 bytes, not text: for 0x and 64 hex digits, pass Buffer.from(text.trim().slice(2), "hex").'],
-      [[1, 2, 3], "hotkey takes the seed's 32 bytes, as a Uint8Array."],
+      [Buffer.from(`0x${hex}`, "hex"), 'The seed passed to hotkey is 0 bytes, not 32. Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first.'],
+      [Buffer.from(`0x${hex}`), `The seed passed to hotkey is 66 bytes, not 32. These are the seed's hex digits as text: decode them with Buffer.from(text.replace(/^0x/, ""), "hex").`],
+      [Buffer.from(hex), `The seed passed to hotkey is 64 bytes, not 32. These are the seed's hex digits as text: decode them with Buffer.from(text.replace(/^0x/, ""), "hex").`],
+      [Buffer.from(JSON.stringify({ secretSeed: `0x${hex}`, ss58Address: ALICE })), `The seed passed to hotkey is 148 bytes, not 32. A Bittensor hotkey file is JSON, and the seed is its secretSeed.`],
+      [Buffer.from("bottom drive obey lake curtain smoke basket hold race lonely fit walk"), "The seed passed to hotkey is 69 bytes, not 32."],
+      [`0x${hex}`, 'The seed passed to hotkey is text, not its 32 bytes: for 0x and 64 hex digits, pass Buffer.from(text.trim().slice(2), "hex").'],
+      [[1, 2, 3], "The seed passed to hotkey is not bytes: pass its 32 bytes as a Uint8Array."],
     ];
     for (const [seed, message] of mistakes) {
       let thrown: unknown;

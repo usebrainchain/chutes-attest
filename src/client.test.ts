@@ -25,8 +25,8 @@ describe("a model's chute", () => {
   it("is read from Chutes' model list, and only for a model it serves from an enclave", async () => {
     const { fetch } = world();
     expect(await chuteOf(MODEL, { fetch })).toBe(CHUTE);
-    await expect(chuteOf("lab/plain", { fetch })).rejects.toThrow("Chutes does not serve lab/plain from an enclave");
-    await expect(chuteOf("lab/absent", { fetch })).rejects.toThrow("Chutes does not list lab/absent");
+    await expect(chuteOf("lab/plain", { fetch })).rejects.toThrow("Chutes does not serve lab/plain from an enclave, so it cannot be checked.");
+    await expect(chuteOf("lab/absent", { fetch })).rejects.toThrow("Chutes' model list does not include lab/absent: check the id, which is case-sensitive.");
   });
 });
 
@@ -58,11 +58,11 @@ describe("a listing", () => {
   it("is refused for a chute id Chutes would not issue, or a key that is not a string, before any request, and says when the account has no balance", async () => {
     const chutes = world();
     for (const chute of ["../users/me", "a b", ""]) await expect(listInstances({ auth: KEY, chute, fetch: chutes.fetch })).rejects.toThrow(TypeError);
-    for (const key of [undefined, 1234, null]) await expect(listInstances({ auth: { key } as unknown as Auth, chute: CHUTE, fetch: chutes.fetch }), String(key)).rejects.toThrow(new TypeError("auth.key must be the API key, as a string."));
-    await expect(listInstances({ auth: { key: "" }, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(new TypeError("auth.key is empty."));
+    for (const key of [undefined, 1234, null]) await expect(listInstances({ auth: { key } as unknown as Auth, chute: CHUTE, fetch: chutes.fetch }), String(key)).rejects.toThrow(new TypeError("The API key in auth.key is not a string: check that the variable holding it is set."));
+    await expect(listInstances({ auth: { key: "" }, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(new TypeError("The API key in auth.key is empty: check that the variable holding it is set."));
     expect(chutes.state.listings).toBe(0);
     chutes.state.broke = true;
-    await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow("Chutes refuses for lack of balance");
+    await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow("the account has no balance. Fund the Chutes account the API key belongs to.");
     expect(chutes.state.cancelled).toBe(1);
   });
 });
@@ -91,7 +91,7 @@ describe("a call", () => {
   it("refuses an instance listed under a key other than the one checked, and sends it nothing", async () => {
     const { chutes, calls } = await ready();
     chutes.state.listedKeys.set("inst-a", instance("inst-a").e2eKey);
-    await expect(calls()).rejects.toThrow("Chutes lists instance inst-a under a key other than the one checked: check it again");
+    await expect(calls()).rejects.toThrow("Chutes lists instance inst-a under a key other than the one checked: check it again.");
     expect(chutes.state.invoked).toEqual([]);
   });
 
@@ -102,7 +102,7 @@ describe("a call", () => {
     expect(Object.isFrozen(checked)).toBe(true);
     expect(() => ((checked as { e2eKey: string }).e2eKey = relisted)).toThrow(TypeError);
     const made = { instance: "inst-a", e2eKey: relisted, passed: true, at: chutes.state.clock, checks: [], record: checked.record } as Checked;
-    for (const forged of [{ ...checked, e2eKey: relisted }, made, JSON.parse(JSON.stringify(checked)) as Checked]) await expect(calls({ checked: forged })).rejects.toThrow(new TypeError("checked is not a result of checkInstance: pass the object it returned"));
+    for (const forged of [{ ...checked, e2eKey: relisted }, made, JSON.parse(JSON.stringify(checked)) as Checked]) await expect(calls({ checked: forged })).rejects.toThrow(new TypeError("The checked option is not an object checkInstance returned: pass that object, not a copy."));
     expect(chutes.state.invoked).toEqual([]);
   });
 
@@ -118,13 +118,13 @@ describe("a call", () => {
 
   it("calls no instance that failed its checks or was checked more than an hour ago, and no streamed answer", async () => {
     const failed = await ready(["inst-a"], { quote: (quote) => (quote.debug = true) });
-    await expect(failed.calls()).rejects.toThrow("instance inst-a did not pass its checks");
+    await expect(failed.calls()).rejects.toThrow("Instance inst-a did not pass its checks: see checked.checks for the ones that failed.");
     const { chutes, calls } = await ready();
     for (const stream of [true, "true", 1, "yes", null]) await expect(calls({ body: { ...ASKED, stream } }), String(stream)).rejects.toThrow(TypeError);
     expect((await calls({ body: { ...ASKED, stream: false } })).toString("utf8")).toBe(ANSWER);
     chutes.state.clock += 3_600_001;
-    await expect(calls()).rejects.toThrow("instance inst-a was checked more than an hour ago: check it again");
-    await expect(call({ ...failed.options })).rejects.toThrow("instance inst-a did not pass its checks");
+    await expect(calls()).rejects.toThrow("Instance inst-a was checked more than an hour ago: check it again.");
+    await expect(call({ ...failed.options })).rejects.toThrow("Instance inst-a did not pass its checks: see checked.checks for the ones that failed.");
     expect(chutes.state.invoked).toHaveLength(1);
     expect(failed.chutes.state.listings + failed.chutes.state.invoked.length).toBe(0);
   });
@@ -133,9 +133,9 @@ describe("a call", () => {
     const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     await expect(calls({ chute: "../../users/me x", listing })).rejects.toThrow(TypeError);
-    await expect(calls({ chute: "chute-2", listing })).rejects.toThrow(new TypeError(`The listing is for chute ${CHUTE}, not chute-2.`));
+    await expect(calls({ chute: "chute-2", listing })).rejects.toThrow(new TypeError(`The listing is for chute ${CHUTE}, not chute-2: pass the listing fetched for chute-2.`));
     listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces.unshift("a nonce\r\nx-injected: 1");
-    await expect(calls({ listing })).rejects.toThrow(new TypeError("The listing holds a nonce Chutes would not issue."));
+    await expect(calls({ listing })).rejects.toThrow(new TypeError("The listing holds a malformed nonce: pass the listing as listInstances returned it."));
     expect(chutes.state.invoked).toEqual([]);
   });
 
@@ -161,26 +161,26 @@ describe("a call", () => {
   it("says apart a listing that names other instances, one that names none, and nonces that lapse before they can be used", async () => {
     const { chutes, calls } = await ready();
     chutes.state.named = ["inst-b"];
-    await expect(calls()).rejects.toThrow(`Chutes names a few instances at random, and the list call asked for, for chute ${CHUTE}, does not name instance inst-a: pass the listing the instance was checked from`);
+    await expect(calls()).rejects.toThrow(`No listing was passed, and the one fetched for chute ${CHUTE} does not include instance inst-a (Chutes lists a few instances at random): pass the listing the instance was checked from.`);
     const spent = { chute: CHUTE, instances: [], until: chutes.state.clock + 30_000 };
-    await expect(calls({ listing: spent })).rejects.toThrow(`Chutes names a few instances at random, and the new list for chute ${CHUTE} does not name instance inst-a: list again, or check an instance it names`);
+    await expect(calls({ listing: spent })).rejects.toThrow(`The new listing for chute ${CHUTE} does not include instance inst-a (Chutes lists a few instances at random): list again, or check an instance it includes.`);
     chutes.state.named = [];
-    await expect(calls()).rejects.toThrow(`Chutes lists no instance for chute ${CHUTE} now`);
+    await expect(calls()).rejects.toThrow(`Chutes lists no instance of chute ${CHUTE} now: try again later.`);
     chutes.state.named = undefined;
     chutes.state.expiry = () => ({ nonce_expires_in: 5 });
-    await expect(calls()).rejects.toThrow("Chutes' nonces lapse before they can be used: check this machine's clock against Chutes'");
+    await expect(calls()).rejects.toThrow("Chutes' nonces expire before they can be used: check that this machine's clock matches Chutes'.");
     expect(chutes.state.invoked).toEqual([]);
   });
 
   it("says why when Chutes refuses the call or has no balance", async () => {
     const second = await ready();
     second.chutes.state.answers.set("inst-a", refusal(429, "Too many requests"));
-    await expect(second.calls()).rejects.toThrow("instance inst-a answered 429: Too many requests");
+    await expect(second.calls()).rejects.toThrow("Chutes answered 429 for the call to instance inst-a: Too many requests.");
     // A call with nonces at hand meets the refusal on the call itself, and one without on the listing: both let the body go.
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: second.chutes.fetch, now: second.chutes.now });
     second.chutes.state.broke = true;
-    await expect(second.calls({ listing })).rejects.toThrow("Chutes refuses for lack of balance");
-    await expect(second.calls()).rejects.toThrow("Chutes refuses for lack of balance");
+    await expect(second.calls({ listing })).rejects.toThrow("the account has no balance. Fund the Chutes account the API key belongs to.");
+    await expect(second.calls()).rejects.toThrow("the account has no balance. Fund the Chutes account the API key belongs to.");
     expect(second.chutes.state.cancelled).toBe(2);
   });
 
@@ -192,7 +192,7 @@ describe("a call", () => {
     await expect(calls({ listing, timeoutMs: -1 })).rejects.toThrow(RangeError);
     expect(nonces).toHaveLength(10);
     chutes.state.answers.set("inst-a", () => Response.json({ detail: [{ loc: ["body", "messages"], msg: "Field required", type: "missing" }] }, { status: 422 }));
-    await expect(calls({ listing })).rejects.toThrow('instance inst-a answered 422: [{"loc":["body","messages"],"msg":"Field required","type":"missing"}]');
+    await expect(calls({ listing })).rejects.toThrow('Chutes answered 422 for the call to instance inst-a: [{"loc":["body","messages"],"msg":"Field required","type":"missing"}].');
     expect(nonces).toHaveLength(9);
   });
 
@@ -203,15 +203,15 @@ describe("a call", () => {
       throw lost;
     });
     const thrown = (await calls().catch((error: unknown) => error)) as Error;
-    expect(thrown.message).toBe("the call to instance inst-a got no reply: fetch failed. If the request reached the instance, Chutes may have billed it.");
+    expect(thrown.message).toBe("Chutes did not answer the call to instance inst-a: fetch failed. If the request reached the instance, Chutes may have billed it.");
     expect(thrown.cause).toBe(lost);
     chutes.state.answers.set("inst-a", () => new Response(new ReadableStream({ pull: (controller) => controller.error(new Error("socket hang up")) })));
     const cut = (await calls().catch((error: unknown) => error)) as Error;
-    expect(cut.message).toBe("the answer from instance inst-a could not be read: socket hang up. Chutes has billed it.");
+    expect(cut.message).toBe("The answer from instance inst-a could not be read: socket hang up. Chutes has billed it.");
     chutes.state.override = (input) => (input.includes("/e2e/instances/") ? Promise.reject(new TypeError("fetch failed")) : undefined);
     chutes.state.clock += 60_000;
     const unlisted = (await calls().catch((error: unknown) => error)) as Error;
-    expect(unlisted.message).toBe("the instance listing did not answer: fetch failed");
+    expect(unlisted.message).toBe("Chutes did not answer the request for the instance listing: fetch failed.");
     expect(unlisted.cause).toBeInstanceOf(TypeError);
   });
 
@@ -220,7 +220,7 @@ describe("a call", () => {
     const { chutes, calls } = await ready();
     chutes.state.answers.set("inst-a", () => new Response(recorded.body, { status: recorded.status, headers: { "content-type": recorded.contentType } }));
     const unread = (await calls().catch((error: unknown) => error)) as Error;
-    expect(unread.message).toBe("instance inst-a refused the request (400) in a reply sealed for Chutes' own channel to the instance, which cannot be read here: check the request body");
+    expect(unread.message).toBe("Instance inst-a refused the request (400) with a reason encrypted for Chutes, which cannot be read here. Check the request body.");
     const sealed = (JSON.parse(recorded.body) as { detail: string }).detail;
     expect(unread.message).not.toContain(sealed.slice(0, 16));
   });
@@ -239,7 +239,7 @@ describe("a call", () => {
       const { chutes, calls } = await ready();
       chutes.state.answers.set("inst-a", answer);
       const thrown = (await calls().catch((error: unknown) => error)) as Error;
-      expect(thrown.message, name).toMatch(/^the answer from instance inst-a did not open: /);
+      expect(thrown.message, name).toMatch(/^The answer from instance inst-a could not be decrypted: /);
       expect(thrown.cause, name).toBeInstanceOf(Error);
     }
   });
@@ -249,7 +249,7 @@ describe("an auth that is neither form", () => {
   it("is refused before any request, in words that do not repeat it, by every function that takes one", async () => {
     const { chutes, checked, options } = await ready();
     const key = "cpk_FAKE.not.real.key.123";
-    const forms = new TypeError('auth must be { key: "<the API key>" } or { hotkey } with a hotkey made by hotkey(seed).');
+    const forms = new TypeError('The auth option is neither form: pass { key: "<the API key>" }, or { hotkey } with a hotkey made by hotkey(seed).');
     const before = { listings: chutes.state.listings, evidence: chutes.state.evidence.length };
     for (const auth of [key, undefined, null, {}, { hotkey: key }, { hotkey: { address: key } }]) {
       const refusals = [
@@ -290,7 +290,9 @@ describe("a Gamma hotkey in place of the key", () => {
     chutes.state.clock = Date.now();
     chutes.state.hotkeys.add(key.address);
     const auth = { hotkey: key, receiver: hotkey(randomBytes(32)).address };
-    await expect(listInstances({ auth, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow("the instance listing answered 401: btauth/1 receiver must be a Chutes gamma service hotkey.");
+    await expect(listInstances({ auth, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow("Chutes answered 401 for the instance listing: btauth/1 receiver must be a Chutes gamma service hotkey.");
     await expect(listInstances({ auth: { hotkey: key, receiver: "not ss58" }, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(TypeError);
+    chutes.state.broke = true;
+    await expect(listInstances({ auth: { hotkey: key }, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow("Chutes answered 402 for the instance listing: the account has no balance. Spend gamma at Chutes' service hotkey from this hotkey.");
   });
 });

@@ -37,7 +37,7 @@ describe("a quote against Intel's root", () => {
     });
     const thrown = (await verifyQuote(quote).catch((error: unknown) => error)) as AggregateError;
     expect(thrown).toBeInstanceOf(AggregateError);
-    expect(thrown.message).toBe("Intel's collateral for the quote could be had from neither Intel's service nor Phala's cache");
+    expect(thrown.message).toBe("Intel's service and Phala's cache both failed to send the collateral for the quote: error.errors holds each reason.");
     expect(thrown.errors).toHaveLength(2);
     expect(new Set(asked).size).toBe(2);
   });
@@ -226,10 +226,10 @@ describe("an instance's checks", () => {
     nvidia(400);
     const checked = await asked();
     expect(checked.passed).toBe(false);
-    expect(checked.checks.at(-1)).toEqual({ id: "gpu", passed: false, detail: "NVIDIA's attestation service answered 400: evidence does not parse" });
+    expect(checked.checks.at(-1)).toEqual({ id: "gpu", passed: false, detail: "NVIDIA answered 400 for the GPU evidence: evidence does not parse" });
     for (const status of [408, 429, 500, 503]) {
       nvidia(status);
-      await expect(asked(), String(status)).rejects.toThrow(`NVIDIA's attestation service answered ${status}`);
+      await expect(asked(), String(status)).rejects.toThrow(`NVIDIA answered ${status} for the GPU attestation: try again later.`);
     }
   });
 
@@ -245,16 +245,16 @@ describe("an instance's checks", () => {
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const asked = (id = "inst-a") => examine({ auth: KEY, instance: id, e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
     chutes.state.down.measurements = true;
-    await expect(asked()).rejects.toThrow("Chutes' measurements answered 503");
+    await expect(asked()).rejects.toThrow("Chutes answered 503 for the measurements.");
     expect(chutes.state.cancelled).toBe(1);
     chutes.state.down.measurements = false;
     chutes.state.down.evidence = true;
-    await expect(asked()).rejects.toThrow("instance inst-a's evidence answered 503: down");
-    await expect(asked("inst-gone")).rejects.toThrow("instance inst-gone's evidence answered 404: Instance not found");
+    await expect(asked()).rejects.toThrow("Chutes answered 503 for the evidence of instance inst-a: down.");
+    await expect(asked("inst-gone")).rejects.toThrow("Chutes answered 404 for the evidence of instance inst-gone: Instance not found.");
     chutes.state.down.evidence = false;
     chutes.state.override = (input) => (input.includes("/evidence?") ? Promise.reject(new TypeError("fetch failed")) : undefined);
     const thrown = (await asked().catch((error: unknown) => error)) as Error;
-    expect(thrown.message).toBe("instance inst-a's evidence did not answer: fetch failed");
+    expect(thrown.message).toBe("Chutes did not answer the request for the evidence of instance inst-a: fetch failed.");
     expect(thrown.cause).toBeInstanceOf(TypeError);
   });
 
@@ -264,11 +264,11 @@ describe("an instance's checks", () => {
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const asked = () => examine({ auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
     const replies: [string, string, string][] = [
-      ["/evidence?", "<html>bad gateway</html>", "instance inst-a's evidence was not JSON"],
-      ["/evidence?", "null", "instance inst-a's evidence held no JSON object"],
-      ["/servers/tdx/measurements", "<html>", "Chutes' measurements was not JSON"],
-      ["/.well-known/jwks.json", JSON.stringify({ keys: null }), "NVIDIA's key set holds no list of keys"],
-      ["/v3/attest/gpu", "not json", "NVIDIA's attestation service was not JSON"],
+      ["/evidence?", "<html>bad gateway</html>", "Chutes' reply for the evidence of instance inst-a is not JSON."],
+      ["/evidence?", "null", "Chutes' reply for the evidence of instance inst-a holds no JSON object."],
+      ["/servers/tdx/measurements", "<html>", "Chutes' reply for the measurements is not JSON."],
+      ["/.well-known/jwks.json", JSON.stringify({ keys: null }), "NVIDIA sent a key set that holds no list of keys."],
+      ["/v3/attest/gpu", "not json", "NVIDIA's reply for the GPU attestation is not JSON."],
     ];
     for (const [path, body, message] of replies) {
       chutes.state.override = (input) => (input.includes(path) ? new Response(body) : undefined);
@@ -307,7 +307,7 @@ describe("an instance's checks", () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const refused = examine({ auth: { key: "cpk-secret\n" }, instance: "inst-a", e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
-    await expect(refused).rejects.toThrow(new TypeError("The API key must be one token of printable ASCII characters, with no space or line break."));
+    await expect(refused).rejects.toThrow(new TypeError("The API key in auth.key holds a space, a line break or a character outside printable ASCII: trim it."));
     expect(chutes.state.evidence).toEqual([]);
   });
 });

@@ -31,7 +31,7 @@ export function isE2eKey(text: unknown): text is string {
 
 /** The request as the encrypted route takes it, sealed to an instance's key, and the one-time key its answer comes back under. */
 export function seal(e2eKey: string, body: object): { blob: Buffer; replyKey: Uint8Array } {
-  if (!isE2eKey(e2eKey)) throw new TypeError("The key is not an ML-KEM-768 key in base64.");
+  if (!isE2eKey(e2eKey)) throw new TypeError("The key is not an ML-KEM-768 key in base64: pass an instance's e2eKey as listInstances gave it.");
   const reply = ml_kem768.keygen();
   const { cipherText, sharedSecret } = ml_kem768.encapsulate(Buffer.from(e2eKey, "base64"));
   const iv = randomBytes(12);
@@ -44,7 +44,7 @@ export function seal(e2eKey: string, body: object): { blob: Buffer; replyKey: Ui
 
 /** The answer inside a reply. Throws when it was not sealed to `replyKey`, was changed on the way, or unpacks past 32 MiB. */
 export function open(blob: Buffer, replyKey: Uint8Array): Buffer {
-  if (blob.length < KEM_CIPHERTEXT + 12 + 16) throw new Error("the reply is too short to hold a sealed answer");
+  if (blob.length < KEM_CIPHERTEXT + 12 + 16) throw new Error("The reply is too short to hold a sealed answer.");
   const kem = blob.subarray(0, KEM_CIPHERTEXT);
   const key = derive(ml_kem768.decapsulate(kem, replyKey), kem, "e2e-resp-v1");
   const decipher = createDecipheriv("chacha20-poly1305", key, blob.subarray(KEM_CIPHERTEXT, KEM_CIPHERTEXT + 12), { authTagLength: 16 });

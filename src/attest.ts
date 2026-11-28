@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, Quote as DcapQuote, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
 import { authorize, checkAuth, type Auth } from "./auth.js";
-import { ask, ID, json, read, reason, refusal } from "./http.js";
+import { ask, ID, json, read, reason, refusal, said } from "./http.js";
 import { isE2eKey } from "./seal.js";
 
 export const CHUTES_API = "https://api.chutes.ai";
@@ -112,7 +112,7 @@ const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").updat
  * Intel's collateral cannot be had, which says nothing about the quote. The collateral is fetched unless it is passed.
  */
 export async function verifyQuote(quote: Uint8Array, { collateral, now = Date.now }: { collateral?: Collateral; now?: () => number } = {}): Promise<Quote | string> {
-  if (!(quote instanceof Uint8Array)) throw new TypeError('The quote must be its bytes. Chutes sends it in base64: pass Buffer.from(text, "base64").');
+  if (!(quote instanceof Uint8Array)) throw new TypeError('The quote must be bytes, not a string: Chutes sends it in base64, so pass Buffer.from(text, "base64").');
   // No collateral helps a quote that does not parse, so nothing is fetched for one.
   try {
     DcapQuote.parse(quote);
@@ -122,7 +122,7 @@ export async function verifyQuote(quote: Uint8Array, { collateral, now = Date.no
   // Intel signs the collateral whoever serves it, so Phala's cache of it stands in when Intel's own service does not answer.
   collateral ??= await getCollateralFromPcs(quote).catch((intel: unknown) =>
     getCollateral(PHALA_PCCS_URL, quote).catch((phala: unknown) => {
-      throw new AggregateError([intel, phala], "Intel's collateral for the quote could be had from neither Intel's service nor Phala's cache");
+      throw new AggregateError([intel, phala], "Intel's service and Phala's cache both failed to send the collateral for the quote: error.errors holds each reason.");
     }),
   );
   let verified: ReturnType<typeof dcapVerify>;
@@ -164,8 +164,8 @@ const nvidiaKeys = new Map<string, JsonWebKey>();
 async function nvidiaKey(get: typeof fetch, kid: unknown): Promise<JsonWebKey | undefined> {
   if (typeof kid !== "string") return undefined;
   if (!nvidiaKeys.has(kid)) {
-    const { keys } = await read<{ keys?: unknown }>(get, `${NVIDIA_ATTESTATION}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
-    if (!Array.isArray(keys)) throw new Error("NVIDIA's key set holds no list of keys");
+    const { keys } = await read<{ keys?: unknown }>(get, `${NVIDIA_ATTESTATION}/.well-known/jwks.json`, {}, { service: "NVIDIA", resource: "its key set" }, READ_MS);
+    if (!Array.isArray(keys)) throw new Error("NVIDIA sent a key set that holds no list of keys.");
     nvidiaKeys.clear();
     for (const jwk of keys as (JsonWebKey & { kid?: unknown })[]) if (typeof jwk === "object" && jwk !== null && typeof jwk.kid === "string") nvidiaKeys.set(jwk.kid, jwk);
   }
@@ -184,16 +184,16 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
   };
   if (!Array.isArray(evidence) || evidence.length === 0 || !evidence.every(isGpu)) return refused("the evidence names no GPU");
   const body = JSON.stringify({ nonce, arch: evidence[0]!.arch, evidence_list: evidence.map(({ evidence: report, certificate }) => ({ evidence: report, certificate })), claims_version: "3.0" });
-  const what = "NVIDIA's attestation service";
-  const response = await ask(get, `${NVIDIA_ATTESTATION}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(READ_MS) }, what);
+  const asked = { service: "NVIDIA", resource: "the GPU attestation" };
+  const response = await ask(get, `${NVIDIA_ATTESTATION}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(READ_MS) }, asked);
   // NVIDIA refusing the evidence the enclave signed is about the instance. A timeout, a rate limit or a failure of
   // NVIDIA's own is not, and is thrown.
-  if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) return refused(`${what} ${await refusal(response)}`);
+  if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) return refused(`NVIDIA answered ${response.status} for the GPU evidence${said(await response.text().catch(() => ""))}`);
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
-    throw new Error(`${what} answered ${response.status}`);
+    throw new Error(`NVIDIA answered ${response.status} for the GPU attestation: try again later.`);
   }
-  const tokens = await json<[[string, string], Record<string, string>]>(response, what);
+  const tokens = await json<[[string, string], Record<string, string>]>(response, asked);
   let overall: ReturnType<typeof jwt>;
   try {
     overall = jwt(tokens[0][1]);
@@ -241,18 +241,19 @@ export function checkInstance({ auth, instance, e2eKey, measurements, collateral
 /** `checkInstance` with the seams the tests set. */
 export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now }) }: Seams = {}): Promise<Checked> {
   checkAuth(auth);
-  if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
-  if (!isE2eKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
+  if (!ID.test(instance)) throw new TypeError(`The instance id "${instance}" is not valid: Chutes ids are letters, digits, _ and -, at most 64 of them.`);
+  if (!isE2eKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64: pass the e2eKey listInstances gave for it.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");
-  measurements ??= await read<Measurement[]>(get, `${CHUTES_API}/servers/tdx/measurements`, {}, "Chutes' measurements", READ_MS);
-  if (!Array.isArray(measurements)) throw new Error("Chutes' measurements are not a list");
+  measurements ??= await read<Measurement[]>(get, `${CHUTES_API}/servers/tdx/measurements`, {}, { service: "Chutes", resource: "the measurements" }, READ_MS);
+  if (!Array.isArray(measurements)) throw new Error("Chutes' reply for the measurements is not a list.");
   const at = now();
   const url = `${CHUTES_API}/instances/${instance}/evidence?nonce=${nonce}`;
-  const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) }, `instance ${instance}'s evidence`);
-  if (!response.ok) throw new Error(`instance ${instance}'s evidence ${await refusal(response)}`);
-  const evidence = await json<Record<string, unknown>>(response, `instance ${instance}'s evidence`);
+  const asked = { service: "Chutes", resource: `the evidence of instance ${instance}` };
+  const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) }, asked);
+  if (!response.ok) throw new Error(await refusal(response, asked));
+  const evidence = await json<Record<string, unknown>>(response, asked);
   const { quote: sent } = evidence;
-  if (typeof sent !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);
+  if (typeof sent !== "string") throw new Error(`Chutes sent the evidence of instance ${instance} without a quote.`);
 
   const done = (checks: Check[], more: Partial<EvidenceRecord> = {}): Checked => {
     const passed = checks.length === 7 && checks.every((check) => check.passed);

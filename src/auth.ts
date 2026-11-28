@@ -17,12 +17,12 @@ const stamp = nonces();
  * otherwise land in the error, and from there in logs.
  */
 export function checkAuth(auth: unknown): asserts auth is Auth {
-  const forms = 'auth must be { key: "<the API key>" } or { hotkey } with a hotkey made by hotkey(seed).';
+  const forms = 'The auth option is neither form: pass { key: "<the API key>" }, or { hotkey } with a hotkey made by hotkey(seed).';
   if (typeof auth !== "object" || auth === null) throw new TypeError(forms);
   if ("key" in auth) {
     // A key read from an unset variable would otherwise go out as "Bearer undefined".
-    if (typeof auth.key !== "string") throw new TypeError("auth.key must be the API key, as a string.");
-    if (auth.key === "") throw new TypeError("auth.key is empty.");
+    if (typeof auth.key !== "string") throw new TypeError("The API key in auth.key is not a string: check that the variable holding it is set.");
+    if (auth.key === "") throw new TypeError("The API key in auth.key is empty: check that the variable holding it is set.");
     return;
   }
   const { hotkey } = auth as { hotkey?: { address?: unknown; sign?: unknown } | null };
@@ -34,11 +34,11 @@ export function authorize(auth: Auth, method: string, url: string, body: Uint8Ar
   checkAuth(auth);
   if ("key" in auth) {
     // fetch puts a header it refuses into its error, so a key with a line break would end up in logs.
-    if (!/^[\x21-\x7e]+$/.test(auth.key)) throw new TypeError("The API key must be one token of printable ASCII characters, with no space or line break.");
+    if (!/^[\x21-\x7e]+$/.test(auth.key)) throw new TypeError("The API key in auth.key holds a space, a line break or a character outside printable ASCII: trim it.");
     return { authorization: `Bearer ${auth.key}` };
   }
   const receiver = auth.receiver ?? CHUTES_SERVICE_HOTKEY;
-  if (!isSs58(receiver)) throw new TypeError(`The receiver must be an ss58 address, not "${receiver}".`);
+  if (!isSs58(receiver)) throw new TypeError("The receiver in auth is not a Bittensor ss58 address: leave it out to use CHUTES_SERVICE_HOTKEY.");
   const { pathname, search } = new URL(url);
   return signed(auth.hotkey, { method, target: pathname + search, body, receiver, nonce: stamp() });
 }
