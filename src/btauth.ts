@@ -49,7 +49,7 @@ export function isSs58(text: string): boolean {
 function notSeed(seed: Uint8Array): string {
   const text = Buffer.from(seed).toString("latin1").trim();
   if (seed.length === 0) return '. Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first';
-  if (/^(0x)?[0-9a-fA-F]{64}$/.test(text)) return '. These are the seed\'s hex digits as text: decode them with Buffer.from(text.slice(2), "hex")';
+  if (/^(0x)?[0-9a-fA-F]{64}$/.test(text)) return '. These are the seed\'s hex digits as text: decode them with Buffer.from(text.replace(/^0x/, ""), "hex")';
   if (text.startsWith("{")) return ". A Bittensor hotkey file is JSON, and the seed is its secretSeed";
   return "";
 }
