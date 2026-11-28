@@ -30,7 +30,7 @@ try {
 
   const bytes = await call({
     auth, chute, checked, listing,
-    body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 },
+    body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 256 },
   });
   const { choices, usage } = JSON.parse(bytes.toString("utf8"));
   const { content, reasoning_content: reasoning } = choices[0].message;

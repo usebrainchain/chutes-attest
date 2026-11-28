@@ -10,7 +10,7 @@ Not made or endorsed by Chutes.
 
     npm i @brainchain/chutes-attest
 
-Node 22 or later. The package is ESM; CommonJS can `require()` it on Node 22.12 or later. Types work with TypeScript 5.4 or later.
+Node 22 or later. The package is ESM; CommonJS can `require()` it on Node 22.12 or later. Types work with TypeScript 5.4 or later from ESM, and 5.8 or later from CommonJS TypeScript.
 
 ## Usage
 
@@ -33,10 +33,12 @@ if (!checked.passed) {
 }
 const bytes = await call({
   auth, chute, checked, listing,
-  body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 },
+  body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 256 },
 });
 console.log(JSON.parse(bytes.toString("utf8")).choices[0].message);
 ```
+
+A reasoning model such as this one spends part of `max_tokens` reasoning before it answers, so too small a budget can come back with empty `content`.
 
 To pay in Gamma instead, pass a Bittensor hotkey's 32-byte seed. Gamma is Bittensor's service credit: gamma a hotkey spends on chain at Chutes' service hotkey is credited to that hotkey, and Chutes charges the requests it signs against the credit. Every request is then signed with btauth/1, Bittensor's hotkey-signed HTTP requests ([bittensor.com/docs/guides/signed-requests](https://bittensor.com/docs/guides/signed-requests)), and no API key is sent:
 
@@ -44,7 +46,8 @@ To pay in Gamma instead, pass a Bittensor hotkey's 32-byte seed. Gamma is Bitten
 import { readFileSync } from "node:fs";
 import { call, checkInstance, chuteOf, hotkey, listInstances } from "@brainchain/chutes-attest";
 
-const text = readFileSync(process.env.HOTKEY_SEED_FILE, "utf8").trim();
+const [file] = process.argv.slice(2);
+const text = readFileSync(file, "utf8").trim();
 if (!/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error("The file must hold the hotkey's 32-byte seed in hex, 0x-prefixed.");
 const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
 // From here on, the same calls as above.
@@ -52,19 +55,19 @@ const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
 
 The seed file holds the 32 bytes as `0x` followed by 64 hex digits; it is not a Bittensor keyfile. A Bittensor wallet keeps the seed as `secretSeed` in the hotkey's JSON file, `~/.bittensor/wallets/<wallet>/hotkeys/<hotkey>`. To get one from a mnemonic, `btcli wallet regen-hotkey` writes such a file.
 
-`examples/api-key.mjs` and `examples/gamma.mjs` run these against Chutes and print every check. They ship in the repository, not the npm package: run them from a clone after `npm ci`.
+`examples/api-key.mjs` and `examples/gamma.mjs` run these against Chutes and print every check. They ship in the repository, not the npm package: run them from a clone after `npm ci`, as `CHUTES_API_KEY=<key> node examples/api-key.mjs` and `node examples/gamma.mjs <seed file>`.
 
 ## API
 
-- `auth`: `{ key: "<API key>" }`, or `{ hotkey, receiver? }` with a hotkey from `hotkey(seed)`. `receiver` defaults to `CHUTES_SERVICE_HOTKEY`, Chutes' service hotkey. Any other value is refused before a request is made, and an API key or seed is never repeated in the error.
+- `auth`: `{ key: "<API key>" }`, or `{ hotkey, receiver? }` with a hotkey from `hotkey(seed)`; not both. `receiver` defaults to `CHUTES_SERVICE_HOTKEY`, Chutes' service hotkey. A receiver that is not an ss58 address is refused before any request; another valid address is sent, and Chutes refuses it with 401. Any other `auth` is refused before a request is made, and an API key or seed is never repeated in the error.
 - `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, fetch? })`: returns a frozen `Checked` (`{ instance, e2eKey, passed, checks, record, at }`). `measurements`, when given, replaces the list Chutes publishes: `Measurement` entries of `{ name, version, mrtd, rtmr0, rtmr1, rtmr2, rtmr3 }`, the hashes in hex. Its nonce, clock and quote verification cannot be overridden.
 - `listInstances({ auth, chute, fetch?, now? })`: returns a `Listing`, `{ chute, instances: [{ instance, e2eKey, nonces }], until }`. `until` is when the nonces stop being used, in milliseconds since the epoch.
-- `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: returns the decrypted answer as a Buffer.
+- `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: returns the decrypted answer as a Buffer. `body` is a plain object as OpenAI's chat completions take it, with at least one message, each an object with a string `role`; anything else is refused before a request is made. `timeoutMs` is a positive number of milliseconds.
 - `chuteOf(model, { fetch? })`: returns the chute id serving `model` on Chutes' model list. Throws when Chutes does not serve it from an enclave.
 - `verifyQuote(quote, { collateral?, now? })`: returns the quote's fields (`Quote`), or a string saying why it does not verify. A quote that does not parse is reported as such before any collateral is fetched. `now` is a function returning milliseconds, as everywhere else.
 - `seal(e2eKey, body)`: returns `{ blob, replyKey }`, the request as the encrypted route takes it. `open(blob, replyKey)`: returns the decrypted answer. `isE2eKey(text)`: whether a text is an ML-KEM-768 key that passes FIPS 203's check.
-- `hotkey(seed)`: returns a `Hotkey`. `signed(hotkey, request)`: returns the btauth/1 headers for one request, with sr25519 in Substrate's signing context. `payload(request, sender)`: returns the text that is signed. `isSs58(text)`: whether a text is a Bittensor (prefix 42) ss58 address with a valid checksum.
-- `CHUTES_API` and `NVIDIA_ATTESTATION` are the services' base URLs; `CHUTES_MODELS` is the model list's URL.
+- `hotkey(seed)`: returns a `Hotkey`, `{ address, sign }`: `address` is the hotkey's ss58 address, the one that spends the gamma, and `sign(message)` returns its sr25519 signature. `signed(hotkey, request)`: returns the btauth/1 headers for one request, with sr25519 in Substrate's signing context. `payload(request, sender)`: returns the text that is signed. `isSs58(text)`: whether a text is a Bittensor (prefix 42) ss58 address with a valid checksum.
+- `CHUTES_API` and `NVIDIA_ATTESTATION` are the services' base URLs; `CHUTES_MODELS` is the model list's URL. `CHUTES_SERVICE_HOTKEY` is Chutes' service hotkey, the default receiver.
 - `fetch` carries the requests to Chutes and NVIDIA. Intel's collateral is fetched by `@phala/dcap-qvl` with the global `fetch`, from Intel's service and then Phala's cache, 30 seconds each; when both fail, the error holds both reasons.
 - Types: `Auth`, `Check`, `Checked`, `CheckOptions`, `EvidenceRecord`, `Measurement`, `Quote`, `Hotkey`, `SignedRequest`, `CallOptions`, `ChuteOptions`, `Listing`, `ListOptions`, and `Collateral`, which is `@phala/dcap-qvl`'s.
 
