@@ -107,7 +107,7 @@ describe("evidence Chutes served, replayed", () => {
     return bytes.toString("base64");
   };
   const changed: [string, Change, RegExp][] = [
-    ["a byte of the body the enclave signed", (evidence) => (evidence.attested_body = flipped(evidence.attested_body as string, (body) => body.length >> 1)), /^the signature is not by the certificate's key$/],
+    ["a byte of the body the enclave signed", (evidence) => (evidence.attested_body = flipped(evidence.attested_body as string, (body) => body.length >> 1)), /^the signature does not verify under the certificate's key$/],
     [
       "a byte of the certificate's key",
       (evidence) =>
@@ -115,7 +115,7 @@ describe("evidence Chutes served, replayed", () => {
           const key = new X509Certificate(der).publicKey.export({ type: "spki", format: "der" });
           return der.indexOf(key) + key.length - 8;
         })),
-      /^the quote does not cover the certificate's key$/,
+      /^the quote's report data does not hold the hash of the certificate's key$/,
     ],
     [
       "a character of the GPU's result",
@@ -135,7 +135,7 @@ describe("evidence Chutes served, replayed", () => {
     const failed = async (asked: Parameters<typeof check>[1]) => (await check(undefined, asked)).checked.checks.filter((one) => !one.passed).map(({ id }) => id);
     expect(await failed({ e2eKey: key.toString("base64") })).toEqual(["binding"]);
     const unbound = (await check(undefined, { e2eKey: key.toString("base64") })).checked.checks.find(({ id }) => id === "binding")!;
-    expect(unbound.detail).toMatch(/^the quote's report data begins [0-9a-f]{8}, not [0-9a-f]{8} as the hash of the nonce and this key does: the key may be another instance's$/);
+    expect(unbound.detail).toMatch(/^the quote's report data begins [0-9a-f]{8}, but the hash of the nonce and this key begins [0-9a-f]{8}: the key may belong to another instance$/);
     expect(await failed({ nonce })).toEqual(["binding", "sender"]);
     const matched = (await check()).checked.record.measurement!;
     expect(await failed({ measurements: kept.measurements.filter((entry) => (entry as { name?: unknown }).name !== matched.name) })).toEqual(["measurements"]);
@@ -185,12 +185,12 @@ describe("an instance's checks", () => {
     ["whose MRTD and RTMRs come from two published measurements", { quote: (quote) => (quote.mrtd = "CC".repeat(48)) }, /^measurements: /],
     ["whose quote answers another nonce", { quote: (quote) => (quote.reportData = sha256("replayed").toString("hex") + quote.reportData.slice(64)) }, /^binding: /],
     ["listed under a key its quote does not cover", {}, /^binding: /, instance("swapped").e2eKey],
-    ["whose evidence is signed by a key the quote does not cover", { signer: stranger.privateKey, evidence: (evidence) => (evidence.certificate = certificate(stranger)) }, /^sender: the quote does not cover the certificate's key$/],
-    ["whose evidence carries the covered certificate and another key's signature", { signer: stranger.privateKey }, /^sender: the signature is not by the certificate's key$/],
+    ["whose evidence is signed by a key the quote does not cover", { signer: stranger.privateKey, evidence: (evidence) => (evidence.certificate = certificate(stranger)) }, /^sender: the quote's report data does not hold the hash of the certificate's key$/],
+    ["whose evidence carries the covered certificate and another key's signature", { signer: stranger.privateKey }, /^sender: the signature does not verify under the certificate's key$/],
     ["whose evidence comes without a signature", { evidence: (evidence) => delete evidence.signature }, /^sender: the evidence came without a signature$/],
     ["whose signed body is for another quote", { evidence: (evidence) => resigned(evidence, (signed) => (signed.evidence.quote = "AAAA")) }, /^sender: the signed body is for another nonce or quote$/],
     ["whose signed body is for another nonce", { evidence: (evidence) => resigned(evidence, (signed) => (signed.nonce = "00".repeat(32))) }, /^sender: the signed body is for another nonce or quote$/],
-    ["whose GPU evidence was swapped after the enclave signed it", { evidence: (evidence) => (evidence.gpu_evidence = [{ certificate: "Y2VydA==", evidence: "b3RoZXI=", arch: "HOPPER" }]) }, /^sender: the signed body carries other GPU evidence$/],
+    ["whose GPU evidence was swapped after the enclave signed it", { evidence: (evidence) => (evidence.gpu_evidence = [{ certificate: "Y2VydA==", evidence: "b3RoZXI=", arch: "HOPPER" }]) }, /^sender: the signed body holds different GPU evidence$/],
     ["whose GPUs NVIDIA does not pass", { nvidia: (claims) => (claims["x-nvidia-overall-att-result"] = false) }, /^gpu: NVIDIA did not pass the evidence$/],
     ["whose GPU result NVIDIA signed for another nonce", { nvidia: (claims) => (claims.eat_nonce = "11".repeat(32)) }, /^gpu: NVIDIA's token is for another nonce$/],
     ["whose GPU result is signed by a key NVIDIA does not publish", { nvidiaKey: forger.privateKey }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
@@ -198,17 +198,17 @@ describe("an instance's checks", () => {
     ["whose GPU result is signed by an RSA key in NVIDIA's key set", { nvidiaKey: rsa.privateKey, keySet: { kid: "rsa-1", keys: [{ ...rsa.publicKey.export({ format: "jwk" }), kid: "rsa-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result is signed by a P-256 key in NVIDIA's key set", { nvidiaKey: p256.privateKey, keySet: { kid: "p256-1", keys: [{ ...p256.publicKey.export({ format: "jwk" }), kid: "p256-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result names a key NVIDIA's set holds in a form no key has", { keySet: { kid: "broken-1", keys: [{ kty: "EC", crv: "P-384", x: "AA", y: "AA", kid: "broken-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
-    ["whose GPU result was issued by another than NVIDIA's attestation service", { nvidia: (claims) => (claims.iss = "https://nras.attestation.example.com") }, /^gpu: NVIDIA's token is not a current one/],
-    ["whose GPU result has lapsed", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token is not a current one/],
-    ["with a GPU NVIDIA's result leaves out", { nvidia: (_claims, devices) => void devices.pop() }, /^gpu: NVIDIA judged 1 of 2 GPUs$/],
-    ["with a GPU more in NVIDIA's result than in the evidence", { nvidia: (_claims, devices) => void devices.push({ ...devices[0]! }) }, /^gpu: NVIDIA judged 3 of 2 GPUs$/],
+    ["whose GPU result was issued by another than NVIDIA's attestation service", { nvidia: (claims) => (claims.iss = "https://nras.attestation.example.com") }, /^gpu: NVIDIA's token has expired or was not issued by its attestation service$/],
+    ["whose GPU result has lapsed", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token has expired or was not issued by its attestation service$/],
+    ["with a GPU NVIDIA's result leaves out", { nvidia: (_claims, devices) => void devices.pop() }, /^gpu: NVIDIA's token covers 1 GPU, the evidence names 2$/],
+    ["with a GPU more in NVIDIA's result than in the evidence", { nvidia: (_claims, devices) => void devices.push({ ...devices[0]! }) }, /^gpu: NVIDIA's token covers 3 GPUs, the evidence names 2$/],
     ["with a GPU's result swapped for another's", { tokens: (devices) => (devices["GPU-0"] = devices["GPU-1"]!) }, /^gpu: GPU-0's result is not the one NVIDIA signed$/],
     ["with a GPU whose result is not the digest NVIDIA signed", { digests: (submods) => (submods["GPU-0"]![1][1] = "00".repeat(32)) }, /^gpu: GPU-0's result is not the one NVIDIA signed$/],
     ["with a GPU whose result NVIDIA digested with another algorithm", { digests: (submods) => (submods["GPU-1"]![1][0] = "SHA-384") }, /^gpu: GPU-1's result is not the one NVIDIA signed$/],
     ["with a GPU whose measurements NVIDIA does not match", { nvidia: (_claims, devices) => (devices[1]!.measres = "fail") }, /^gpu: GPU-1 did not pass: measurements fail/],
     ["with a GPU in debug mode", { nvidia: (_claims, devices) => (devices[0]!.dbgstat = "enabled") }, /^gpu: GPU-0 did not pass: .*debug enabled$/],
     ["with a GPU whose secure boot is off", { nvidia: (_claims, devices) => (devices[0]!.secboot = false) }, /^gpu: GPU-0 did not pass: .*secure boot false/],
-    ["with a GPU whose report answers another nonce", { nvidia: (_claims, devices) => (devices[1]!["x-nvidia-gpu-attestation-report-nonce-match"] = false) }, /^gpu: GPU-1 did not pass: .*nonce false/],
+    ["with a GPU whose report answers another nonce", { nvidia: (_claims, devices) => (devices[1]!["x-nvidia-gpu-attestation-report-nonce-match"] = false) }, /^gpu: GPU-1 did not pass: .*nonce match false/],
     ["whose NVIDIA reply is not the list NVIDIA documents", { nvidiaReply: { "GPU-0": "not a token" } }, /^gpu: NVIDIA's reply holds no token$/],
   ];
   it.each(failing)("fail for an instance %s", async (_name, bend, failed, e2eKey) => {

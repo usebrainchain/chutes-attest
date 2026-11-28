@@ -148,13 +148,13 @@ function unsigned(evidence: Record<string, unknown>, nonce: string, reportData: 
   const { certificate, signature, attested_body: attested } = evidence;
   if (typeof certificate !== "string" || typeof signature !== "string" || typeof attested !== "string") return "the evidence came without a signature";
   const key = new X509Certificate(Buffer.from(certificate, "base64")).publicKey;
-  if (!sha256(key.export({ type: "spki", format: "der" })).equals(reportData.subarray(32))) return "the quote does not cover the certificate's key";
+  if (!sha256(key.export({ type: "spki", format: "der" })).equals(reportData.subarray(32))) return "the quote's report data does not hold the hash of the certificate's key";
   const body = Buffer.from(attested, "base64");
-  if (!verifySignature("sha256", body, key, Buffer.from(signature, "base64"))) return "the signature is not by the certificate's key";
+  if (!verifySignature("sha256", body, key, Buffer.from(signature, "base64"))) return "the signature does not verify under the certificate's key";
   const signed = JSON.parse(body.toString("utf8")) as { nonce?: unknown; evidence?: { quote?: unknown; tdx_quote?: unknown; nvtrust_evidence?: unknown } };
   // The proxy names the quote `tdx_quote` up to VM version 1.4 and `quote` from 1.5.
   if (signed.nonce !== nonce || (signed.evidence?.quote ?? signed.evidence?.tdx_quote) !== evidence.quote) return "the signed body is for another nonce or quote";
-  if (typeof signed.evidence?.nvtrust_evidence !== "string" || !isDeepStrictEqual(JSON.parse(signed.evidence.nvtrust_evidence), evidence.gpu_evidence)) return "the signed body carries other GPU evidence";
+  if (typeof signed.evidence?.nvtrust_evidence !== "string" || !isDeepStrictEqual(JSON.parse(signed.evidence.nvtrust_evidence), evidence.gpu_evidence)) return "the signed body holds different GPU evidence";
   return null;
 }
 
@@ -211,21 +211,21 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
   };
   if (!signedByNvidia()) return refused("NVIDIA's token is not signed by a key NVIDIA publishes");
   const { iss, exp, eat_nonce: answered, submods } = overall.claims;
-  if (iss !== NVIDIA_ATTESTATION || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token is not a current one of its attestation service");
+  if (iss !== NVIDIA_ATTESTATION || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token has expired or was not issued by its attestation service");
   if (overall.claims["x-nvidia-overall-att-result"] !== true) return refused("NVIDIA did not pass the evidence");
   if (answered !== nonce) return refused("NVIDIA's token is for another nonce");
   const names = Object.keys((submods ?? {}) as object);
-  if (names.length !== evidence.length) return refused(`NVIDIA judged ${names.length} of ${evidence.length} GPUs`);
+  if (names.length !== evidence.length) return refused(`NVIDIA's token covers ${names.length} GPU${names.length === 1 ? "" : "s"}, the evidence names ${evidence.length}`);
   try {
     for (const name of names) {
       const [kind, [algorithm, digest]] = (submods as Record<string, [string, [string, string]]>)[name]!;
       const token = tokens[1][name]!;
       if (kind !== "DIGEST" || algorithm !== "SHA-256" || sha256(token).toString("hex") !== digest) return refused(`${name}'s result is not the one NVIDIA signed`);
       const { measres, secboot, dbgstat, "x-nvidia-gpu-attestation-report-nonce-match": matched } = jwt(token).claims;
-      if (measres !== "success" || matched !== true || secboot !== true || dbgstat !== "disabled") return refused(`${name} did not pass: measurements ${String(measres)}, nonce ${String(matched)}, secure boot ${String(secboot)}, debug ${String(dbgstat)}`);
+      if (measres !== "success" || matched !== true || secboot !== true || dbgstat !== "disabled") return refused(`${name} did not pass: measurements ${String(measres)}, nonce match ${String(matched)}, secure boot ${String(secboot)}, debug ${String(dbgstat)}`);
     }
   } catch {
-    return refused("NVIDIA's reply is not in the form it documents");
+    return refused("NVIDIA's reply is not in its documented format");
   }
   return { id: "gpu", passed: true, detail: `NVIDIA passed ${names.length} ${evidence[0]!.arch} GPU${names.length === 1 ? "" : "s"}`, tokens };
 }
@@ -285,9 +285,9 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
     { id: "debug", passed: !report.debug, detail: report.debug ? "the enclave runs in debug mode" : "off" },
     { id: "measurements", passed: Boolean(measurement), detail: measurement ? `${String(measurement.name)}, version ${String(measurement.version)}` : "MRTD and RTMRs match none of the measurements Chutes publishes" },
     binds
-      ? { id: "binding", passed: true, detail: "report data against the hash of the nonce and the instance's key" }
-      : { id: "binding", passed: false, detail: `the quote's report data begins ${reportData.subarray(0, 4).toString("hex")}, not ${bound.subarray(0, 4).toString("hex")} as the hash of the nonce and this key does: the key may be another instance's` },
-    { id: "sender", passed: sender === null, detail: sender ?? "signed by the key the quote covers" },
+      ? { id: "binding", passed: true, detail: "report data matches the hash of the nonce and the instance's key" }
+      : { id: "binding", passed: false, detail: `the quote's report data begins ${reportData.subarray(0, 4).toString("hex")}, but the hash of the nonce and this key begins ${bound.subarray(0, 4).toString("hex")}: the key may belong to another instance` },
+    { id: "sender", passed: sender === null, detail: sender ?? "signed by the key named in the quote's report data" },
   ];
   const more = { tcb: { status, advisories }, ...(measurement ? { measurement: { name: measurement.name, version: measurement.version } } : {}) };
   // NVIDIA is asked only about evidence the enclave's key signed.
