@@ -31,7 +31,7 @@ describe("a model's chute", () => {
 });
 
 describe("a listing", () => {
-  it("names each instance with its key and the nonces Chutes issued for it, and passes over what is not well formed", async () => {
+  it("names each instance with its key and the nonces Chutes issued for it, and skips malformed keys and nonces", async () => {
     const chutes = world(["inst-a", "inst-b", "inst-c"]);
     // A coefficient at 0xfff, above the modulus FIPS 203 has the sender check.
     const high = Buffer.from(chutes.state.instances.get("inst-b")!.e2eKey, "base64");
@@ -42,7 +42,7 @@ describe("a listing", () => {
     expect(listing.instances.map(({ instance: id, e2eKey, nonces }) => [id, e2eKey, nonces.length])).toEqual([["inst-a", chutes.state.instances.get("inst-a")!.e2eKey, 10]]);
   });
 
-  it("counts its nonces' life from the asking, until the earlier of the two times Chutes gives, less ten seconds", async () => {
+  it("sets until ten seconds before the earlier of Chutes' two expiry times, counted from the request", async () => {
     const chutes = world();
     const listed = () => listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     const asked = chutes.state.clock;
@@ -75,7 +75,7 @@ describe("a call", () => {
     expect(chutes.state.invoked[0]!.headers).toMatchObject({ authorization: "Bearer cpk-test", "x-chute-id": CHUTE, "x-instance-id": "inst-a", "x-e2e-stream": "false", "x-e2e-path": "/v1/chat/completions", "content-type": "application/octet-stream" });
   });
 
-  it("takes a nonce from the listing it is given and spends it, and asks for a new listing when that one has lapsed", async () => {
+  it("takes a nonce from the listing it is given and spends it, and asks for a new listing when that one has expired", async () => {
     const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     const nonces = [...listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces];
@@ -158,7 +158,7 @@ describe("a call", () => {
     expect(listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces).toHaveLength(5);
   });
 
-  it("says apart a listing that names other instances, one that names none, and nonces that lapse before they can be used", async () => {
+  it("tells apart a listing without the instance, an empty listing, and nonces that expire before use", async () => {
     const { chutes, calls } = await ready();
     chutes.state.named = ["inst-b"];
     await expect(calls()).rejects.toThrow(`No listing was passed, and the one fetched for chute ${CHUTE} does not include instance inst-a (Chutes lists a few instances at random): pass the listing the instance was checked from.`);
@@ -184,7 +184,7 @@ describe("a call", () => {
     expect(second.chutes.state.cancelled).toBe(2);
   });
 
-  it("spends no nonce on a body that does not serialize or a timeout that is no time, and keeps a refusal's detail when it is a list", async () => {
+  it("spends no nonce on a body that does not serialize or an invalid timeout, and keeps a refusal's detail when it is a list", async () => {
     const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     const nonces = listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces;
@@ -268,7 +268,7 @@ describe("an auth that is neither form", () => {
 });
 
 describe("a Gamma hotkey in place of the key", () => {
-  it("signs the evidence request, the listing and the call for Chutes' service hotkey, each with a nonce of its own, and sends no key", async () => {
+  it("signs the evidence request, the listing and the call for Chutes' service hotkey, each with a fresh nonce, and sends no key", async () => {
     const key = hotkey(randomBytes(32));
     const chutes = world(["inst-a"]);
     // A signature's nonce is the time it was made, which Chutes holds against its own clock.

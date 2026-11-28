@@ -70,7 +70,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
   }
   if (!response.ok) throw new Error(await refusal(response, asked));
   const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = await json<{ instances?: unknown; nonce_expires_in?: unknown; nonce_expires_at?: unknown }>(response, asked);
-  // Chutes says how long the nonces last and, by its own clock, when they lapse: they are used until the earlier.
+  // Chutes says how long the nonces last and, by its own clock, when they expire: they are used until the earlier.
   const until = Math.min(sent + Math.min(typeof lasts === "number" ? lasts : NONCE_LIFE_S, NONCE_LIFE_S) * 1000, typeof lapses === "number" ? lapses * 1000 : Infinity) - NONCE_MARGIN_MS;
   // Instances without a valid key are skipped, and so are malformed nonces.
   const listed = (Array.isArray(instances) ? (instances as unknown[]) : []).flatMap((entry) => {

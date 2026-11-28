@@ -42,7 +42,7 @@ describe("a quote against Intel's root", () => {
     expect(new Set(asked).size).toBe(2);
   });
 
-  it("says a quote that does not parse is none, and fetches nothing for it", async () => {
+  it("reports a quote that does not parse without fetching collateral", async () => {
     const asked: string[] = [];
     vi.stubGlobal("fetch", async (input: string | URL) => {
       asked.push(String(input));
@@ -53,7 +53,7 @@ describe("a quote against Intel's root", () => {
     expect(asked).toEqual([]);
   });
 
-  it("verifies no quote with a byte changed in the report, its attributes or its signature, and none on collateral past its date", async () => {
+  it("rejects a quote with a byte changed in the report or signature, or on expired collateral", async () => {
     // The debug bit, the MRTD, the report data and the signature over them.
     for (const offset of [48 + 120, 48 + 136, 48 + 520, 640]) {
       const changed = Buffer.from(quote);
@@ -127,7 +127,7 @@ describe("evidence Chutes served, replayed", () => {
       /^GPU-0's result is not the one NVIDIA signed$/,
     ],
   ];
-  it("fails binding for a key or a nonce of one byte more or less, and measurements without the entry the quote matched", async () => {
+  it("fails binding for a key or nonce with one byte changed, and measurements without the entry the quote matched", async () => {
     const key = Buffer.from(kept.e2eKey, "base64");
     // A byte of the key's seed, past its coefficients, so the key stays one ML-KEM takes.
     key[1180]! ^= 1;
@@ -156,7 +156,7 @@ describe("an instance's checks", () => {
     return { chutes, checked };
   };
 
-  it("pass for an instance whose quote, measurements, key binding, sender and GPUs check out, asked with a nonce of its own", async () => {
+  it("pass for an instance whose quote, measurements, key binding, sender and GPUs check out, each asked with a fresh nonce", async () => {
     const first = await run(["inst-a"]);
     const second = await run(["inst-b"]);
     for (const { checked } of [first, second]) expect(outcome(checked.checks)).toEqual(ALL);
@@ -199,7 +199,7 @@ describe("an instance's checks", () => {
     ["whose GPU result is signed by a P-256 key in NVIDIA's key set", { nvidiaKey: p256.privateKey, keySet: { kid: "p256-1", keys: [{ ...p256.publicKey.export({ format: "jwk" }), kid: "p256-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result names a key NVIDIA's set holds in a form no key has", { keySet: { kid: "broken-1", keys: [{ kty: "EC", crv: "P-384", x: "AA", y: "AA", kid: "broken-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result was issued by another than NVIDIA's attestation service", { nvidia: (claims) => (claims.iss = "https://nras.attestation.example.com") }, /^gpu: NVIDIA's token has expired or was not issued by its attestation service$/],
-    ["whose GPU result has lapsed", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token has expired or was not issued by its attestation service$/],
+    ["whose GPU result has expired", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token has expired or was not issued by its attestation service$/],
     ["with a GPU NVIDIA's result leaves out", { nvidia: (_claims, devices) => void devices.pop() }, /^gpu: NVIDIA's token covers 1 GPU, the evidence names 2$/],
     ["with a GPU more in NVIDIA's result than in the evidence", { nvidia: (_claims, devices) => void devices.push({ ...devices[0]! }) }, /^gpu: NVIDIA's token covers 3 GPUs, the evidence names 2$/],
     ["with a GPU's result swapped for another's", { tokens: (devices) => (devices["GPU-0"] = devices["GPU-1"]!) }, /^gpu: GPU-0's result is not the one NVIDIA signed$/],
@@ -240,7 +240,7 @@ describe("an instance's checks", () => {
     expect(checked.record).not.toHaveProperty("nvidia");
   });
 
-  it("throw when a check cannot be made, and let go of a reply they do not read", async () => {
+  it("throw when a check cannot be made, and cancel reply bodies they do not read", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const asked = (id = "inst-a") => examine({ auth: KEY, instance: id, e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
@@ -258,7 +258,7 @@ describe("an instance's checks", () => {
     expect(thrown.cause).toBeInstanceOf(TypeError);
   });
 
-  it("throw naming the service when a reply is not JSON or holds no object, and pass over a measurement that is none", async () => {
+  it("throw naming the service when a reply is not JSON or holds no object, and skip measurement entries that are not objects", async () => {
     // NVIDIA's token names a key id no earlier test used, so its key set is read again whatever the process holds.
     const chutes = world(["inst-a"], { keySet: { kid: "unseen-1", keys: [] } });
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
@@ -281,7 +281,7 @@ describe("an instance's checks", () => {
     expect((await asked()).passed).toBe(true);
   });
 
-  it("are the public ones only: a nonce, a stand-in for Intel or a clock passed to checkInstance is not used", async () => {
+  it("ignore a nonce, quote verifier or clock passed to checkInstance", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const kept = JSON.parse(readFileSync(new URL("./fixtures/quote.json", import.meta.url), "utf8")) as { collateral: Collateral };
@@ -293,7 +293,7 @@ describe("an instance's checks", () => {
     expect(checked.at).toBeGreaterThan(NOON + 86_400_000);
   });
 
-  it("take no instance id, key or nonce that is not one Chutes issues", async () => {
+  it("refuse a malformed instance id, key or nonce before any request", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
     const options = { auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch };
