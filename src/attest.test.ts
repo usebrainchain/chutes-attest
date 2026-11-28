@@ -1,0 +1,205 @@
+import { sign, X509Certificate } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+import type { Collateral } from "@phala/dcap-qvl";
+import { describe, expect, it } from "vitest";
+
+import { checkInstance, CHUTES_API, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
+import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
+
+const KEY = { key: "cpk-test" };
+const fixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as T;
+const ALL = [["quote", true], ["tcb", true], ["debug", true], ["measurements", true], ["binding", true], ["sender", true], ["gpu", true]];
+const outcome = (checks: Check[]) => checks.map(({ id, passed }) => [id, passed]);
+
+describe("a quote against Intel's root", () => {
+  const kept = fixture<{ at: number; nonce: string; e2eKey: string; quote: string; mrtd: string; rtmrs: string[]; collateral: Collateral }>("quote.json");
+  const quote = Buffer.from(kept.quote, "base64");
+  const at = kept.at * 1000;
+
+  it("verifies a quote Chutes served and reads from it what the checks compare", async () => {
+    const verified = (await verifyQuote(quote, { collateral: kept.collateral, now: at })) as Quote;
+    expect(verified).toMatchObject({ status: "UpToDate", advisories: [], debug: false, mrtd: kept.mrtd, rtmrs: kept.rtmrs });
+    expect(verified.reportData.subarray(0, 32).equals(sha256(kept.nonce + kept.e2eKey))).toBe(true);
+  });
+
+  it("verifies no quote with a byte changed in the report, its attributes or its signature, and none on collateral past its date", async () => {
+    // The debug bit, the MRTD, the report data and the signature over them.
+    for (const offset of [48 + 120, 48 + 136, 48 + 520, 640]) {
+      const changed = Buffer.from(quote);
+      changed[offset]! ^= 1;
+      expect(typeof (await verifyQuote(changed, { collateral: kept.collateral, now: at })), String(offset)).toBe("string");
+    }
+    expect(await verifyQuote(quote, { collateral: kept.collateral, now: at + 40 * 86_400_000 })).toMatch(/expired/i);
+  });
+});
+
+describe("evidence Chutes served, replayed", () => {
+  const kept = fixture<{ at: number; instance: string; e2eKey: string; nonce: string; evidence: Record<string, unknown> & { gpu_evidence: { evidence: string; certificate: string; arch: string }[] }; nvidia: [[string, string], Record<string, string>]; jwks: object; measurements: object[]; collateral: Collateral }>("evidence.json");
+  type Change = (evidence: Record<string, unknown>, nvidia: typeof kept.nvidia) => void;
+
+  /** The checks against what Chutes, NVIDIA and Intel answered then, with the clock where it stood and the nonce it asked with. */
+  async function check(change: Change = () => {}) {
+    const evidence = structuredClone(kept.evidence);
+    const nvidia = structuredClone(kept.nvidia);
+    change(evidence, nvidia);
+    let judged: unknown;
+    const replies: Record<string, () => unknown> = {
+      [`${CHUTES_API}/instances/${kept.instance}/evidence?nonce=${kept.nonce}`]: () => evidence,
+      [`${NVIDIA}/v3/attest/gpu`]: () => nvidia,
+      [`${NVIDIA}/.well-known/jwks.json`]: () => kept.jwks,
+    };
+    const get = (async (input: string, init: RequestInit = {}) => {
+      if (input === `${NVIDIA}/v3/attest/gpu`) judged = JSON.parse(init.body as string);
+      const reply = replies[input];
+      if (!reply) throw new Error(`no stand-in for ${input}`);
+      return Response.json(reply());
+    }) as typeof fetch;
+    const checked = await checkInstance({ auth: KEY, instance: kept.instance, e2eKey: kept.e2eKey, nonce: kept.nonce, measurements: kept.measurements, collateral: kept.collateral, fetch: get, now: () => kept.at });
+    return { checked, judged };
+  }
+
+  it("passes all seven checks, with NVIDIA asked what it answered then", async () => {
+    const { checked, judged } = await check();
+    expect(outcome(checked.checks)).toEqual(ALL);
+    expect(checked.passed).toBe(true);
+    expect(judged).toEqual({ nonce: sha256(kept.nonce + kept.e2eKey).toString("hex"), arch: kept.evidence.gpu_evidence[0]!.arch, evidence_list: kept.evidence.gpu_evidence.map(({ evidence, certificate }) => ({ evidence, certificate })), claims_version: "3.0" });
+    expect(checked.record).toMatchObject({ instance: kept.instance, nonce: kept.nonce, e2eKey: kept.e2eKey, quote: kept.evidence.quote, nvidia: kept.nvidia, tcb: { status: "UpToDate", advisories: [] }, verdict: { verified: true }, fetchedAt: new Date(kept.at).toISOString() });
+  });
+
+  const flipped = (base64: string, at: (bytes: Buffer) => number): string => {
+    const bytes = Buffer.from(base64, "base64");
+    bytes[at(bytes)]! ^= 1;
+    return bytes.toString("base64");
+  };
+  const changed: [string, Change, RegExp][] = [
+    ["a byte of the body the enclave signed", (evidence) => (evidence.attested_body = flipped(evidence.attested_body as string, (body) => body.length >> 1)), /^the signature is not by the certificate's key$/],
+    [
+      "a byte of the certificate's key",
+      (evidence) =>
+        (evidence.certificate = flipped(evidence.certificate as string, (der) => {
+          const key = new X509Certificate(der).publicKey.export({ type: "spki", format: "der" });
+          return der.indexOf(key) + key.length - 8;
+        })),
+      /^the quote does not cover the certificate's key$/,
+    ],
+    [
+      "a character of the GPU's result",
+      (_evidence, nvidia) => {
+        const result = nvidia[1]["GPU-0"]!;
+        const at = result.length >> 1;
+        nvidia[1]["GPU-0"] = `${result.slice(0, at)}${result[at] === "A" ? "B" : "A"}${result.slice(at + 1)}`;
+      },
+      /^GPU-0's result is not the one NVIDIA signed$/,
+    ],
+  ];
+  it.each(changed)("fails with %s changed", async (_name, change, failed) => {
+    const { checked } = await check(change);
+    expect(checked.passed).toBe(false);
+    expect(checked.checks.filter((one) => !one.passed).map(({ detail }) => detail)).toEqual([expect.stringMatching(failed)]);
+  });
+});
+
+describe("an instance's checks", () => {
+  const run = async (ids: string[], bend: Bend = {}, e2eKey?: string) => {
+    const chutes = world(ids, bend);
+    const listed = chutes.state.instances.get(ids[0]!)!;
+    const checked = await checkInstance({ auth: KEY, instance: listed.id, e2eKey: e2eKey ?? listed.e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    return { chutes, checked };
+  };
+
+  it("pass for an instance whose quote, measurements, key binding, sender and GPUs check out, asked with a nonce of its own", async () => {
+    const first = await run(["inst-a"]);
+    const second = await run(["inst-b"]);
+    for (const { checked } of [first, second]) expect(outcome(checked.checks)).toEqual(ALL);
+    expect(first.checked).toMatchObject({ instance: "inst-a", passed: true, at: NOON, record: { measurement: { name: MEASUREMENT.name, version: "1.5.0" }, verdict: { verified: true }, fetchedAt: "2026-11-27T12:00:00.000Z" } });
+    const nonces = [first, second].map(({ chutes }) => chutes.state.evidence[0]!.nonce);
+    for (const nonce of nonces) expect(nonce).toMatch(/^[0-9a-f]{64}$/);
+    expect(nonces[0]).not.toBe(nonces[1]);
+  });
+
+  // The enclave's proxy signing a body other than the one it would.
+  const resigned = (evidence: Record<string, unknown>, change: (signed: { nonce: string; evidence: Record<string, string> }) => void): void => {
+    const signed = JSON.parse(Buffer.from(evidence.attested_body as string, "base64").toString("utf8")) as { nonce: string; evidence: Record<string, string> };
+    change(signed);
+    const text = Buffer.from(JSON.stringify(signed));
+    evidence.attested_body = text.toString("base64");
+    evidence.signature = sign("sha256", text, host.privateKey).toString("base64");
+  };
+  const failing: [string, Bend, RegExp, string?][] = [
+    ["whose quote does not verify to Intel's root", { quote: (quote) => (quote.invalid = "PCK certificate chain is not Intel's") }, /^quote: PCK certificate chain is not Intel's$/],
+    ["whose platform is out of date", { quote: (quote) => (quote.status = "OutOfDate") }, /^tcb: OutOfDate$/],
+    ["whose platform needs a configuration change", { quote: (quote) => (quote.status = "ConfigurationNeeded") }, /^tcb: ConfigurationNeeded$/],
+    ["whose up-to-date platform has an advisory against it", { quote: (quote) => (quote.advisories = ["INTEL-SA-01234"]) }, /^tcb: UpToDate, advisories INTEL-SA-01234$/],
+    ["that runs in debug mode", { quote: (quote) => (quote.debug = true) }, /^debug: the enclave runs in debug mode$/],
+    ["whose MRTD Chutes does not publish", { quote: (quote) => (quote.mrtd = "DD".repeat(48)) }, /^measurements: MRTD and RTMRs match none/],
+    ["with one RTMR off a published measurement", { quote: (quote) => (quote.rtmrs[3] = "00".repeat(48)) }, /^measurements: /],
+    ["whose MRTD and RTMRs come from two published measurements", { quote: (quote) => (quote.mrtd = "CC".repeat(48)) }, /^measurements: /],
+    ["whose quote answers another nonce", { quote: (quote) => (quote.reportData = sha256("replayed").toString("hex") + quote.reportData.slice(64)) }, /^binding: /],
+    ["listed under a key its quote does not cover", {}, /^binding: /, instance("swapped").e2eKey],
+    ["whose evidence is signed by a key the quote does not cover", { signer: stranger.privateKey, evidence: (evidence) => (evidence.certificate = certificate(stranger)) }, /^sender: the quote does not cover the certificate's key$/],
+    ["whose evidence carries the covered certificate and another key's signature", { signer: stranger.privateKey }, /^sender: the signature is not by the certificate's key$/],
+    ["whose evidence comes without a signature", { evidence: (evidence) => delete evidence.signature }, /^sender: the evidence came without a signature$/],
+    ["whose signed body is for another quote", { evidence: (evidence) => resigned(evidence, (signed) => (signed.evidence.quote = "AAAA")) }, /^sender: the signed body is for another nonce or quote$/],
+    ["whose signed body is for another nonce", { evidence: (evidence) => resigned(evidence, (signed) => (signed.nonce = "00".repeat(32))) }, /^sender: the signed body is for another nonce or quote$/],
+    ["whose GPU evidence was swapped after the enclave signed it", { evidence: (evidence) => (evidence.gpu_evidence = [{ certificate: "Y2VydA==", evidence: "b3RoZXI=", arch: "HOPPER" }]) }, /^sender: the signed body carries other GPU evidence$/],
+    ["whose GPUs NVIDIA does not pass", { nvidia: (claims) => (claims["x-nvidia-overall-att-result"] = false) }, /^gpu: NVIDIA did not pass the evidence$/],
+    ["whose GPU result NVIDIA signed for another nonce", { nvidia: (claims) => (claims.eat_nonce = "11".repeat(32)) }, /^gpu: NVIDIA's token is for another nonce$/],
+    ["whose GPU result is signed by a key NVIDIA does not publish", { nvidiaKey: forger.privateKey }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
+    ["whose GPU result names an algorithm other than ES384", { alg: "none" }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
+    ["whose GPU result was issued by another than NVIDIA's attestation service", { nvidia: (claims) => (claims.iss = "https://nras.attestation.example.com") }, /^gpu: NVIDIA's token is not a current one/],
+    ["whose GPU result has lapsed", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token is not a current one/],
+    ["with a GPU NVIDIA's result leaves out", { nvidia: (_claims, devices) => void devices.pop() }, /^gpu: NVIDIA judged 1 of 2 GPUs$/],
+    ["with a GPU more in NVIDIA's result than in the evidence", { nvidia: (_claims, devices) => void devices.push({ ...devices[0]! }) }, /^gpu: NVIDIA judged 3 of 2 GPUs$/],
+    ["with a GPU's result swapped for another's", { tokens: (devices) => (devices["GPU-0"] = devices["GPU-1"]!) }, /^gpu: GPU-0's result is not the one NVIDIA signed$/],
+    ["with a GPU whose result is not the digest NVIDIA signed", { digests: (submods) => (submods["GPU-0"]![1][1] = "00".repeat(32)) }, /^gpu: GPU-0's result is not the one NVIDIA signed$/],
+    ["with a GPU whose result NVIDIA digested with another algorithm", { digests: (submods) => (submods["GPU-1"]![1][0] = "SHA-384") }, /^gpu: GPU-1's result is not the one NVIDIA signed$/],
+    ["with a GPU whose measurements NVIDIA does not match", { nvidia: (_claims, devices) => (devices[1]!.measres = "fail") }, /^gpu: GPU-1 did not pass: measurements fail/],
+    ["with a GPU in debug mode", { nvidia: (_claims, devices) => (devices[0]!.dbgstat = "enabled") }, /^gpu: GPU-0 did not pass: .*debug enabled$/],
+    ["with a GPU whose secure boot is off", { nvidia: (_claims, devices) => (devices[0]!.secboot = false) }, /^gpu: GPU-0 did not pass: .*secure boot false/],
+    ["with a GPU whose report answers another nonce", { nvidia: (_claims, devices) => (devices[1]!["x-nvidia-gpu-attestation-report-nonce-match"] = false) }, /^gpu: GPU-1 did not pass: .*nonce false/],
+    ["whose NVIDIA reply is not the list NVIDIA documents", { nvidiaReply: { "GPU-0": "not a token" } }, /^gpu: NVIDIA's reply holds no token$/],
+  ];
+  it.each(failing)("fail for an instance %s", async (_name, bend, failed, e2eKey) => {
+    const { checked } = await run(["inst-a"], bend, e2eKey);
+    expect(checked.passed).toBe(false);
+    expect(checked.record.verdict.verified).toBe(false);
+    expect(checked.checks.filter((one) => !one.passed).map(({ id, detail }) => `${id}: ${detail}`)).toEqual([expect.stringMatching(failed)]);
+  });
+
+  it("ask NVIDIA nothing about evidence that failed an earlier check", async () => {
+    const { chutes, checked } = await run(["inst-a"], { quote: (quote) => (quote.debug = true) });
+    expect(outcome(checked.checks)).toEqual(ALL.slice(0, 6).map(([id]) => [id, id !== "debug"]));
+    expect(chutes.state.nvidiaAsked).toBe(0);
+    expect(checked.record).not.toHaveProperty("nvidia");
+  });
+
+  it("throw when a check cannot be made, and let go of a reply they do not read", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const asked = (id = "inst-a") => checkInstance({ auth: KEY, instance: id, e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    chutes.state.down.measurements = true;
+    await expect(asked()).rejects.toThrow("Chutes' measurements answered 503");
+    expect(chutes.state.cancelled).toBe(1);
+    chutes.state.down.measurements = false;
+    chutes.state.down.evidence = true;
+    await expect(asked()).rejects.toThrow("instance inst-a's evidence answered 503: down");
+    await expect(asked("inst-gone")).rejects.toThrow("instance inst-gone's evidence answered 404: Instance not found");
+  });
+
+  it("take no instance id, key or nonce that is not one Chutes issues", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const options = { auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now };
+    for (const change of [{ instance: "../users/me" }, { instance: "inst a" }, { e2eKey: Buffer.alloc(1184, 0xff).toString("base64") }, { nonce: "00" }, { nonce: "AB".repeat(32) }]) await expect(checkInstance({ ...options, ...change }), JSON.stringify(change).slice(0, 40)).rejects.toThrow(TypeError);
+    expect(chutes.state.evidence).toEqual([]);
+  });
+
+  it("refuse an API key that would put a line break in a header, without repeating it", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const refused = checkInstance({ auth: { key: "cpk-secret\n" }, instance: "inst-a", e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    await expect(refused).rejects.toThrow(new TypeError("The API key must be one token of printable ASCII characters, with no space or line break."));
+    expect(chutes.state.evidence).toEqual([]);
+  });
+});
