@@ -30,7 +30,7 @@ export function isKey(text: unknown): text is string {
 }
 
 /** The request as the encrypted route takes it, sealed to an instance's key, and the one-time key its answer comes back under. */
-export function seal(e2eKey: string, body: object): { blob: Buffer<ArrayBuffer>; replyKey: Uint8Array } {
+export function seal(e2eKey: string, body: object): { blob: Buffer; replyKey: Uint8Array } {
   if (!isKey(e2eKey)) throw new TypeError("The key is not an ML-KEM-768 key in base64.");
   const reply = ml_kem768.keygen();
   const { cipherText, sharedSecret } = ml_kem768.encapsulate(Buffer.from(e2eKey, "base64"));

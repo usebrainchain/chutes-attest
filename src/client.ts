@@ -129,7 +129,8 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   listed.nonces.shift();
   let response: Response;
   try {
-    response = await get(url, { method: "POST", headers, body: sealed.blob, signal });
+    // Buffer.concat makes the blob on an ArrayBuffer of its own, which is what fetch takes.
+    response = await get(url, { method: "POST", headers, body: sealed.blob as Buffer<ArrayBuffer>, signal });
   } catch (error) {
     throw new Error(`the call to instance ${instance} got no reply: ${reason(error)}. If the request reached the instance, Chutes may have billed it.`, { cause: error });
   }
