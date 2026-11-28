@@ -61,6 +61,7 @@ describe("a listing", () => {
     expect(chutes.state.listings).toBe(0);
     chutes.state.broke = true;
     await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow("Chutes refuses for lack of balance");
+    expect(chutes.state.cancelled).toBe(1);
   });
 });
 
@@ -151,8 +152,12 @@ describe("a call", () => {
     const second = await ready();
     second.chutes.state.answers.set("inst-a", refusal(429, "Too many requests"));
     await expect(second.calls()).rejects.toThrow("instance inst-a answered 429: Too many requests");
+    // A call with nonces at hand meets the refusal on the call itself, and one without on the listing: both let the body go.
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: second.chutes.fetch, now: second.chutes.now });
     second.chutes.state.broke = true;
+    await expect(second.calls({ listing })).rejects.toThrow("Chutes refuses for lack of balance");
     await expect(second.calls()).rejects.toThrow("Chutes refuses for lack of balance");
+    expect(second.chutes.state.cancelled).toBe(2);
   });
 
   it("spends no nonce on a body that does not serialize or a timeout that is no time, and keeps a refusal's detail when it is a list", async () => {

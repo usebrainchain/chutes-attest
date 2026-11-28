@@ -204,10 +204,12 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
   };
 
   // A refusal whose body never ends unless it is cancelled, for the replies that are not read.
-  const unread = (): Response => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode("down")), cancel: () => void (state.cancelled += 1) }), { status: 503 });
+  const unread = (status = 503): Response => new Response(new ReadableStream({ start: (controller) => controller.enqueue(new TextEncoder().encode("down")), cancel: () => void (state.cancelled += 1) }), { status });
 
   const fetch = (async (input: string, init: RequestInit = {}) => {
     const headers = (init.headers ?? {}) as Record<string, string>;
+    // Every request runs under a timeout.
+    if (!(init.signal instanceof AbortSignal)) throw new Error(`no timeout on ${input}`);
     const replaced = state.override?.(input);
     if (replaced) return replaced;
     if (input === CHUTES_MODELS) return Response.json({ object: "list", data: [{ id: MODEL, chute_id: CHUTE, confidential_compute: true }, { id: "lab/plain", chute_id: "chute-plain", confidential_compute: false }] });
@@ -222,7 +224,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
       state.unauthorized.push(`${method} ${target}: ${why}`);
       return Response.json({ detail: why }, { status: 401 });
     }
-    if (state.broke) return Response.json({ error: "insufficient_balance" }, { status: 402 });
+    if (state.broke) return unread(402);
     if (input === `${CHUTES_API}/e2e/invoke`) return invoke(headers, body);
     if (input === `${CHUTES_API}/e2e/instances/${CHUTE}`) {
       state.listings += 1;

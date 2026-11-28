@@ -58,7 +58,7 @@ describe("evidence Chutes served, replayed", () => {
   type Change = (evidence: Record<string, unknown>, nvidia: typeof kept.nvidia) => void;
 
   /** The checks against what Chutes, NVIDIA and Intel answered then, with the clock where it stood and the nonce it asked with. */
-  async function check(change: Change = () => {}) {
+  async function check(change: Change = () => {}, asked: { e2eKey?: string; nonce?: string; measurements?: object[] } = {}) {
     const evidence = structuredClone(kept.evidence);
     const nvidia = structuredClone(kept.nvidia);
     change(evidence, nvidia);
@@ -69,12 +69,14 @@ describe("evidence Chutes served, replayed", () => {
       [`${NVIDIA}/.well-known/jwks.json`]: () => kept.jwks,
     };
     const get = (async (input: string, init: RequestInit = {}) => {
+      if (!(init.signal instanceof AbortSignal)) throw new Error(`no timeout on ${input}`);
       if (input === `${NVIDIA}/v3/attest/gpu`) judged = JSON.parse(init.body as string);
-      const reply = replies[input];
+      // The evidence as it was recorded, whatever nonce it is asked for with.
+      const reply = replies[input.startsWith(`${CHUTES_API}/instances/${kept.instance}/evidence?nonce=`) ? `${CHUTES_API}/instances/${kept.instance}/evidence?nonce=${kept.nonce}` : input];
       if (!reply) throw new Error(`no stand-in for ${input}`);
       return Response.json(reply());
     }) as typeof fetch;
-    const checked = await examine({ auth: KEY, instance: kept.instance, e2eKey: kept.e2eKey, measurements: kept.measurements, collateral: kept.collateral, fetch: get }, { nonce: kept.nonce, now: () => kept.at });
+    const checked = await examine({ auth: KEY, instance: kept.instance, e2eKey: asked.e2eKey ?? kept.e2eKey, measurements: asked.measurements ?? kept.measurements, collateral: kept.collateral, fetch: get }, { nonce: asked.nonce ?? kept.nonce, now: () => kept.at });
     return { checked, judged };
   }
 
@@ -112,6 +114,18 @@ describe("evidence Chutes served, replayed", () => {
       /^GPU-0's result is not the one NVIDIA signed$/,
     ],
   ];
+  it("fails binding for a key or a nonce of one byte more or less, and measurements without the entry the quote matched", async () => {
+    const key = Buffer.from(kept.e2eKey, "base64");
+    // A byte of the key's seed, past its coefficients, so the key stays one ML-KEM takes.
+    key[1180]! ^= 1;
+    const nonce = `${kept.nonce.slice(0, 63)}${kept.nonce[63] === "0" ? "1" : "0"}`;
+    const failed = async (asked: Parameters<typeof check>[1]) => (await check(undefined, asked)).checked.checks.filter((one) => !one.passed).map(({ id }) => id);
+    expect(await failed({ e2eKey: key.toString("base64") })).toEqual(["binding"]);
+    expect(await failed({ nonce })).toEqual(["binding", "sender"]);
+    const matched = (await check()).checked.record.measurement!;
+    expect(await failed({ measurements: kept.measurements.filter((entry) => (entry as { name?: unknown }).name !== matched.name) })).toEqual(["measurements"]);
+  });
+
   it.each(changed)("fails with %s changed", async (_name, change, failed) => {
     const { checked } = await check(change);
     expect(checked.passed).toBe(false);
