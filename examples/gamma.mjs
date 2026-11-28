@@ -1,0 +1,26 @@
+// The same as api-key.mjs, paid in Gamma by a Bittensor hotkey whose 32-byte seed is in a file as 0x and 64 hex digits.
+// usage: node examples/gamma.mjs <seed file> [model]
+import { readFileSync } from "node:fs";
+
+import { call, checkInstance, chuteOf, hotkey, listInstances } from "@brainchain/chutes-attest";
+
+const [file, model = "Qwen/Qwen3.8-27B-TEE"] = process.argv.slice(2);
+if (!file) {
+  console.error("usage: node examples/gamma.mjs <seed file> [model]");
+  process.exit(2);
+}
+const text = readFileSync(file, "utf8").trim();
+if (!/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error("the file must hold one 32-byte seed in hex, 0x-prefixed");
+const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
+
+const chute = await chuteOf(model);
+const listing = await listInstances({ auth, chute });
+const [first] = listing.instances;
+if (!first) throw new Error(`Chutes listed no instance of ${model}`);
+const checked = await checkInstance({ auth, instance: first.instance, e2eKey: first.e2eKey });
+for (const { id, passed, detail } of checked.checks) console.log(`${passed ? "pass" : "fail"} ${id.padEnd(12)} ${detail}`);
+if (!checked.passed) process.exit(1);
+
+const bytes = await call({ auth, chute, checked, listing, body: { model, messages: [{ role: "user", content: "Name a prime number." }], max_tokens: 64 } });
+const { choices, usage } = JSON.parse(bytes.toString("utf8"));
+console.log(`instance ${checked.instance} answered:`, JSON.stringify(choices[0].message.content ?? choices[0].message.reasoning_content), usage);
