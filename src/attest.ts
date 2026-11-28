@@ -9,10 +9,10 @@ import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, Quote as DcapQuote
 
 import { authorize, checkAuth, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal } from "./http.js";
-import { isKey } from "./seal.js";
+import { isE2eKey } from "./seal.js";
 
 export const CHUTES_API = "https://api.chutes.ai";
-export const NVIDIA = "https://nras.attestation.nvidia.com";
+export const NVIDIA_ATTESTATION = "https://nras.attestation.nvidia.com";
 // Evidence has taken from 3 to 31 seconds to arrive.
 const EVIDENCE_MS = 60_000;
 const READ_MS = 30_000;
@@ -164,7 +164,7 @@ const nvidiaKeys = new Map<string, JsonWebKey>();
 async function nvidiaKey(get: typeof fetch, kid: unknown): Promise<JsonWebKey | undefined> {
   if (typeof kid !== "string") return undefined;
   if (!nvidiaKeys.has(kid)) {
-    const { keys } = await read<{ keys?: unknown }>(get, `${NVIDIA}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
+    const { keys } = await read<{ keys?: unknown }>(get, `${NVIDIA_ATTESTATION}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
     if (!Array.isArray(keys)) throw new Error("NVIDIA's key set holds no list of keys");
     nvidiaKeys.clear();
     for (const jwk of keys as (JsonWebKey & { kid?: unknown })[]) if (typeof jwk === "object" && jwk !== null && typeof jwk.kid === "string") nvidiaKeys.set(jwk.kid, jwk);
@@ -185,7 +185,7 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
   if (!Array.isArray(evidence) || evidence.length === 0 || !evidence.every(isGpu)) return refused("the evidence names no GPU");
   const body = JSON.stringify({ nonce, arch: evidence[0]!.arch, evidence_list: evidence.map(({ evidence: report, certificate }) => ({ evidence: report, certificate })), claims_version: "3.0" });
   const what = "NVIDIA's attestation service";
-  const response = await ask(get, `${NVIDIA}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(READ_MS) }, what);
+  const response = await ask(get, `${NVIDIA_ATTESTATION}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(READ_MS) }, what);
   // NVIDIA refusing the evidence the enclave signed is about the instance. A timeout, a rate limit or a failure of
   // NVIDIA's own is not, and is thrown.
   if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) return refused(`${what} ${await refusal(response)}`);
@@ -211,7 +211,7 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
   };
   if (!signedByNvidia()) return refused("NVIDIA's token is not signed by a key NVIDIA publishes");
   const { iss, exp, eat_nonce: answered, submods } = overall.claims;
-  if (iss !== NVIDIA || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token is not a current one of its attestation service");
+  if (iss !== NVIDIA_ATTESTATION || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token is not a current one of its attestation service");
   if (overall.claims["x-nvidia-overall-att-result"] !== true) return refused("NVIDIA did not pass the evidence");
   if (answered !== nonce) return refused("NVIDIA's token is for another nonce");
   const names = Object.keys((submods ?? {}) as object);
@@ -242,7 +242,7 @@ export function checkInstance({ auth, instance, e2eKey, measurements, collateral
 export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now }) }: Seams = {}): Promise<Checked> {
   checkAuth(auth);
   if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
-  if (!isKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
+  if (!isE2eKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");
   measurements ??= await read<Measurement[]>(get, `${CHUTES_API}/servers/tdx/measurements`, {}, "Chutes' measurements", READ_MS);
   if (!Array.isArray(measurements)) throw new Error("Chutes' measurements are not a list");

@@ -1,5 +1,5 @@
 // Every public name, used as a consumer would, so the shipped types are checked as they are read.
-import { call, checkInstance, chuteOf, CHUTES_API, CHUTES_MODELS, CHUTES_SERVICE_HOTKEY, hotkey, isKey, isSs58, listInstances, NVIDIA, open, payload, seal, signed, verifyQuote, type Auth, type CallOptions, type Check, type CheckOptions, type Checked, type ChuteOptions, type Collateral, type EvidenceRecord, type Hotkey, type Listing, type ListOptions, type Measurement, type Quote, type SignedRequest } from "@brainchain/chutes-attest";
+import { call, checkInstance, chuteOf, CHUTES_API, CHUTES_MODELS, CHUTES_SERVICE_HOTKEY, hotkey, isE2eKey, isSs58, listInstances, NVIDIA_ATTESTATION, open, payload, seal, signed, verifyQuote, type Auth, type CallOptions, type Check, type CheckOptions, type Checked, type ChuteOptions, type Collateral, type EvidenceRecord, type Hotkey, type Listing, type ListOptions, type Measurement, type Quote, type SignedRequest } from "@brainchain/chutes-attest";
 
 const auth: Auth = { key: "cpk" };
 const gamma: Auth = { hotkey: hotkey(new Uint8Array(32)), receiver: CHUTES_SERVICE_HOTKEY };
@@ -24,5 +24,5 @@ export async function run(collateral?: Collateral): Promise<string> {
   const shapes: CallOptions | ListOptions | ChuteOptions | undefined = undefined;
   // @ts-expect-error check ids are a closed set
   const unknown: Check["id"] = "nope";
-  return [failed.length, record.fetchedAt, bytes.length, typeof quote, opened.length, headers["x-bittensor-signature"], measurements.length, shapes, unknown, isKey("x"), isSs58("x"), payload(request, key.address), listing.chute, CHUTES_API, CHUTES_MODELS, NVIDIA].join(" ");
+  return [failed.length, record.fetchedAt, bytes.length, typeof quote, opened.length, headers["x-bittensor-signature"], measurements.length, shapes, unknown, isE2eKey("x"), isSs58("x"), payload(request, key.address), listing.chute, CHUTES_API, CHUTES_MODELS, NVIDIA_ATTESTATION].join(" ");
 }

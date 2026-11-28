@@ -19,7 +19,7 @@ const derive = (secret: Uint8Array, kem: Uint8Array, info: string): Buffer => Bu
  * all below the modulus. `@noble/post-quantum` makes the same check when it encapsulates from 0.7 on, and let larger
  * coefficients through before; this one refuses such a key before anything is sealed to it, whatever version is installed.
  */
-export function isKey(text: unknown): text is string {
+export function isE2eKey(text: unknown): text is string {
   if (typeof text !== "string") return false;
   const key = Buffer.from(text, "base64");
   if (key.length !== ml_kem768.lengths.publicKey) return false;
@@ -31,7 +31,7 @@ export function isKey(text: unknown): text is string {
 
 /** The request as the encrypted route takes it, sealed to an instance's key, and the one-time key its answer comes back under. */
 export function seal(e2eKey: string, body: object): { blob: Buffer; replyKey: Uint8Array } {
-  if (!isKey(e2eKey)) throw new TypeError("The key is not an ML-KEM-768 key in base64.");
+  if (!isE2eKey(e2eKey)) throw new TypeError("The key is not an ML-KEM-768 key in base64.");
   const reply = ml_kem768.keygen();
   const { cipherText, sharedSecret } = ml_kem768.encapsulate(Buffer.from(e2eKey, "base64"));
   const iv = randomBytes(12);

@@ -4,7 +4,7 @@ import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { describe, expect, it } from "vitest";
 
 import { ANSWER, instance, sealReply, unseal } from "./fixtures/world.js";
-import { isKey, open, seal } from "./seal.js";
+import { isE2eKey, open, seal } from "./seal.js";
 
 const ASKED = { model: "moonshotai/Kimi-K2.6-TEE", messages: [{ role: "user", content: "Reply with the single word: ok" }], max_tokens: 64 };
 
@@ -49,13 +49,13 @@ describe("the encrypted route", () => {
 describe("an ML-KEM-768 key", () => {
   it("is taken only as FIPS 203 has it checked: 1,184 bytes, every coefficient below the modulus", () => {
     const real = Buffer.from(instance("inst-a").e2eKey, "base64");
-    expect(isKey(real.toString("base64"))).toBe(true);
+    expect(isE2eKey(real.toString("base64"))).toBe(true);
     // A coefficient is 12 bits and has to be below 3329: 0xfff in the first one, and in the last.
     const high = [Buffer.from(real), Buffer.from(real)];
     high[0]!.fill(0xff, 0, 2);
     high[1]!.fill(0xff, 1150, 1152);
-    for (const key of [real.subarray(0, 1183), Buffer.concat([real, Buffer.alloc(1)]), ...high, Buffer.alloc(1184, 0xff)]) expect(isKey(key.toString("base64")), String(key.length)).toBe(false);
-    expect(isKey(1184)).toBe(false);
+    for (const key of [real.subarray(0, 1183), Buffer.concat([real, Buffer.alloc(1)]), ...high, Buffer.alloc(1184, 0xff)]) expect(isE2eKey(key.toString("base64")), String(key.length)).toBe(false);
+    expect(isE2eKey(1184)).toBe(false);
     expect(() => seal(high[0]!.toString("base64"), ASKED)).toThrow(TypeError);
   });
 });

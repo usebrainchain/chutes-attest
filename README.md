@@ -106,9 +106,9 @@ When the instance refuses the request itself, for a body it cannot use, Chutes p
 - `verifyQuote(quote, { collateral?, now? })`: a TDX quote verified to Intel's root, or why it does not verify. A quote that does not parse is said to be one before any collateral is fetched. `now` is a function returning milliseconds, as everywhere else.
 - `listInstances({ auth, chute, fetch?, now? })`: `{ chute, instances: [{ instance, e2eKey, nonces }], until }`, where `until` is when the nonces stop being used, in milliseconds since the epoch. `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: the answer's bytes. `chuteOf(model, { fetch? })`: the chute behind a model on `https://llm.chutes.ai/v1/models`, refusing one Chutes does not serve from an enclave.
 - `fetch` carries the requests to Chutes and NVIDIA. Intel's collateral is fetched by `@phala/dcap-qvl` with the global `fetch`, from Intel's service and then Phala's cache, 30 seconds each; when both fail, the error holds both reasons.
-- `seal(e2eKey, body)` and `open(blob, replyKey)`: the encrypted route's framing. `isKey(text)`: the FIPS 203 key check.
+- `seal(e2eKey, body)` and `open(blob, replyKey)`: the encrypted route's framing. `isE2eKey(text)`: the FIPS 203 key check.
 - `hotkey(seed)`, `signed(hotkey, request)` and `payload(request, sender)`: btauth/1, as at bittensor.com/docs/guides/signed-requests, with sr25519 in Substrate's signing context. `isSs58(text)`: whether a text is an ss58 address, checksum included. `auth` is `{ key: "<the API key>" }` or `{ hotkey, receiver? }` with a hotkey made by `hotkey(seed)`; the receiver is Chutes' service hotkey, `CHUTES_SERVICE_HOTKEY`, unless it is given. Anything else is refused before any request, in words that never repeat what was passed.
-- `CHUTES_API`, `CHUTES_MODELS` and `NVIDIA`: the services' base addresses. The `Collateral` type is `@phala/dcap-qvl`'s.
+- `CHUTES_API` and `NVIDIA_ATTESTATION` are the services' base URLs; `CHUTES_MODELS` is the model list's URL. The `Collateral` type is `@phala/dcap-qvl`'s.
 
 ## Test
 

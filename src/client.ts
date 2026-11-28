@@ -4,7 +4,7 @@
 import { CHUTES_API, checkOf, type Checked } from "./attest.js";
 import { authorize, checkAuth, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal, refusalOf } from "./http.js";
-import { isKey, open, seal } from "./seal.js";
+import { isE2eKey, open, seal } from "./seal.js";
 
 export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
 // The chute each instance was last listed for, so a call to one under another chute is told so before it is sent.
@@ -71,7 +71,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
   // An instance listed with anything but a well-formed key is passed over, as is a nonce that is not one Chutes issues.
   const listed = (Array.isArray(instances) ? (instances as unknown[]) : []).flatMap((entry) => {
     const { instance_id: instance, e2e_pubkey: e2eKey, nonces } = (typeof entry === "object" && entry !== null ? entry : {}) as { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown };
-    return typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [];
+    return typeof instance === "string" && ID.test(instance) && isE2eKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [];
   });
   for (const { instance } of listed) {
     listedFor.delete(instance);

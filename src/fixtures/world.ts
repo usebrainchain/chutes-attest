@@ -7,7 +7,7 @@ import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { base58 } from "@scure/base";
 import { verify } from "@scure/sr25519";
 
-import { CHUTES_API, NVIDIA, type Quote } from "../attest.js";
+import { CHUTES_API, NVIDIA_ATTESTATION, type Quote } from "../attest.js";
 import { CHUTES_SERVICE_HOTKEY } from "../auth.js";
 import { payload } from "../btauth.js";
 import { CHUTES_MODELS } from "../client.js";
@@ -164,7 +164,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
   const judged = ({ nonce, evidence_list: gpus }: { nonce: string; evidence_list: unknown[] }) => {
     state.nvidiaAsked += 1;
     const devices: Record<string, unknown>[] = gpus.map(() => ({ measres: "success", secboot: true, dbgstat: "disabled", "x-nvidia-gpu-attestation-report-nonce-match": true }));
-    const claims: Record<string, unknown> = { iss: NVIDIA, exp: Math.floor(state.clock / 1000) + 3600, "x-nvidia-overall-att-result": true, eat_nonce: nonce };
+    const claims: Record<string, unknown> = { iss: NVIDIA_ATTESTATION, exp: Math.floor(state.clock / 1000) + 3600, "x-nvidia-overall-att-result": true, eat_nonce: nonce };
     state.bend.nvidia?.(claims, devices);
     const results = Object.fromEntries(devices.map((device, i) => [`GPU-${i}`, token(device)]));
     const submods = Object.fromEntries(Object.entries(results).map(([name, result]): [string, [string, [string, string]]] => [name, ["DIGEST", ["SHA-256", sha256(result).toString("hex")]]]));
@@ -213,8 +213,8 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
     const replaced = state.override?.(input);
     if (replaced) return replaced;
     if (input === CHUTES_MODELS) return Response.json({ object: "list", data: [{ id: MODEL, chute_id: CHUTE, confidential_compute: true }, { id: "lab/plain", chute_id: "chute-plain", confidential_compute: false }] });
-    if (input === `${NVIDIA}/.well-known/jwks.json`) return Response.json({ keys: state.bend.keySet?.keys ?? [{ ...nvidia.publicKey.export({ format: "jwk" }), kid: KID }] });
-    if (input === `${NVIDIA}/v3/attest/gpu`) return Response.json(state.bend.nvidiaReply ?? judged(JSON.parse(init.body as string) as never));
+    if (input === `${NVIDIA_ATTESTATION}/.well-known/jwks.json`) return Response.json({ keys: state.bend.keySet?.keys ?? [{ ...nvidia.publicKey.export({ format: "jwk" }), kid: KID }] });
+    if (input === `${NVIDIA_ATTESTATION}/v3/attest/gpu`) return Response.json(state.bend.nvidiaReply ?? judged(JSON.parse(init.body as string) as never));
     if (input === `${CHUTES_API}/servers/tdx/measurements`) return state.down.measurements ? unread() : Response.json([OLDER, MEASUREMENT]);
     const method = init.method ?? "GET";
     const target = input.slice(CHUTES_API.length);

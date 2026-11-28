@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { Collateral } from "@phala/dcap-qvl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { checkInstance, CHUTES_API, examine, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
+import { checkInstance, CHUTES_API, examine, NVIDIA_ATTESTATION, verifyQuote, type Check, type Quote } from "./attest.js";
 import type { Collateral as Exported } from "./index.js";
 import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
 
@@ -76,12 +76,12 @@ describe("evidence Chutes served, replayed", () => {
     let judged: unknown;
     const replies: Record<string, () => unknown> = {
       [`${CHUTES_API}/instances/${kept.instance}/evidence?nonce=${kept.nonce}`]: () => evidence,
-      [`${NVIDIA}/v3/attest/gpu`]: () => nvidia,
-      [`${NVIDIA}/.well-known/jwks.json`]: () => kept.jwks,
+      [`${NVIDIA_ATTESTATION}/v3/attest/gpu`]: () => nvidia,
+      [`${NVIDIA_ATTESTATION}/.well-known/jwks.json`]: () => kept.jwks,
     };
     const get = (async (input: string, init: RequestInit = {}) => {
       if (!(init.signal instanceof AbortSignal)) throw new Error(`no timeout on ${input}`);
-      if (input === `${NVIDIA}/v3/attest/gpu`) judged = JSON.parse(init.body as string);
+      if (input === `${NVIDIA_ATTESTATION}/v3/attest/gpu`) judged = JSON.parse(init.body as string);
       // The evidence as it was recorded, whatever nonce it is asked for with.
       const reply = replies[input.startsWith(`${CHUTES_API}/instances/${kept.instance}/evidence?nonce=`) ? `${CHUTES_API}/instances/${kept.instance}/evidence?nonce=${kept.nonce}` : input];
       if (!reply) throw new Error(`no stand-in for ${input}`);
