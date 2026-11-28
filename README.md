@@ -6,9 +6,9 @@ This package is independent. It is not made or endorsed by Chutes.
 
 ## Install
 
-    npm i github:usebrainchain/chutes-attest
+    npm i @brainchain/chutes-attest
 
-Node 22 or later. The package builds itself on install.
+Node 22 or later.
 
 ## Use
 
