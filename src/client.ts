@@ -2,7 +2,7 @@
 // answered; this one does, since only the instance holding the key a request is sealed to can open it, and only the
 // holder of the one-time key inside the request can open the answer.
 import { CHUTES_API, checkOf, type Checked } from "./attest.js";
-import { authorize, type Auth } from "./auth.js";
+import { authorize, checkAuth, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal, refusalOf } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
 
@@ -50,6 +50,7 @@ export interface ListOptions {
 
 /** The instances Chutes says serve the chute, a few picked at random, each with its key and the nonces for calls to it. */
 export async function listInstances({ auth, chute, fetch: get = fetch, now = Date.now }: ListOptions): Promise<Listing> {
+  checkAuth(auth);
   if (!ID.test(chute)) throw new TypeError(`"${chute}" is not a chute id as Chutes issues them.`);
   const url = `${CHUTES_API}/e2e/instances/${chute}`;
   // A nonce's minute runs from when Chutes issued it, which is before the listing arrives.
@@ -122,6 +123,7 @@ export function call(options: CallOptions): Promise<Buffer> {
 
 /** `call` on the tests' clock. */
 export async function send({ auth, chute, checked, body, listing, timeoutMs = CALL_MS, fetch: get = fetch }: CallOptions, now: () => number): Promise<Buffer> {
+  checkAuth(auth);
   const kept = checkOf(checked);
   if (!kept) throw new TypeError("checked is not a result of checkInstance: pass the object it returned");
   const { instance, e2eKey } = kept;

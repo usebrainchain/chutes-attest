@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
-import { authorize, type Auth } from "./auth.js";
+import { authorize, checkAuth, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal } from "./http.js";
 import { isKey } from "./seal.js";
 
@@ -232,6 +232,7 @@ export function checkInstance({ auth, instance, e2eKey, measurements, collateral
 
 /** `checkInstance` with the seams the tests set. */
 export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now }) }: Seams = {}): Promise<Checked> {
+  checkAuth(auth);
   if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
   if (!isKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");

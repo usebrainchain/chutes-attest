@@ -59,6 +59,7 @@ describe("a listing", () => {
     const chutes = world();
     for (const chute of ["../users/me", "a b", ""]) await expect(listInstances({ auth: KEY, chute, fetch: chutes.fetch })).rejects.toThrow(TypeError);
     for (const key of [undefined, 1234, null]) await expect(listInstances({ auth: { key } as unknown as Auth, chute: CHUTE, fetch: chutes.fetch }), String(key)).rejects.toThrow(new TypeError("auth.key must be the API key, as a string."));
+    await expect(listInstances({ auth: { key: "" }, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(new TypeError("auth.key is empty."));
     expect(chutes.state.listings).toBe(0);
     chutes.state.broke = true;
     await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow("Chutes refuses for lack of balance");
@@ -236,6 +237,28 @@ describe("a call", () => {
       expect(thrown.message, name).toMatch(/^the answer from instance inst-a did not open: /);
       expect(thrown.cause, name).toBeInstanceOf(Error);
     }
+  });
+});
+
+describe("an auth that is neither form", () => {
+  it("is refused before any request, in words that do not repeat it, by every function that takes one", async () => {
+    const { chutes, checked, options } = await ready();
+    const key = "cpk_FAKE.not.real.key.123";
+    const forms = new TypeError('auth must be { key: "<the API key>" } or { hotkey } with a hotkey made by hotkey(seed).');
+    const before = { listings: chutes.state.listings, evidence: chutes.state.evidence.length };
+    for (const auth of [key, undefined, null, {}, { hotkey: key }, { hotkey: { address: key } }]) {
+      const refusals = [
+        listInstances({ auth: auth as Auth, chute: CHUTE, fetch: chutes.fetch }),
+        examine({ auth: auth as Auth, instance: "inst-a", e2eKey: checked.e2eKey, fetch: chutes.fetch }),
+        send({ ...options, auth: auth as Auth }, chutes.now),
+      ];
+      for (const refused of refusals) {
+        const thrown = (await refused.catch((error: unknown) => error)) as Error;
+        expect(thrown, JSON.stringify(auth)).toEqual(forms);
+        expect(thrown.message).not.toContain(key);
+      }
+    }
+    expect({ listings: chutes.state.listings, evidence: chutes.state.evidence.length, invoked: chutes.state.invoked.length }).toEqual({ ...before, invoked: 0 });
   });
 });
 
