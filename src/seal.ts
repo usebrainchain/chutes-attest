@@ -16,8 +16,8 @@ const derive = (secret: Uint8Array, kem: Uint8Array, info: string): Buffer => Bu
 
 /**
  * Whether the text is an ML-KEM-768 key as FIPS 203 has the sender check it: 1,184 bytes whose 12-bit coefficients are
- * all below the modulus. `@noble/post-quantum` makes the same check when it encapsulates from 0.7 on, and let larger
- * coefficients through before; this one refuses such a key before anything is sealed to it, whatever version is installed.
+ * all below the modulus. `@noble/post-quantum` makes the same check on encapsulation only from 0.7, so it is made here
+ * first, whatever version is installed.
  */
 export function isE2eKey(text: unknown): text is string {
   if (typeof text !== "string") return false;

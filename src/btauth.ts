@@ -22,7 +22,7 @@ export interface SignedRequest {
   body: Uint8Array;
   /** The hotkey the request is for. A request signed for another receiver is refused. */
   receiver: string;
-  /** The time in nanoseconds, new for every attempt: it is above what a number holds exactly. */
+  /** The time in nanoseconds, new for every attempt. A bigint, since it exceeds Number.MAX_SAFE_INTEGER. */
   nonce: bigint;
 }
 
@@ -34,7 +34,7 @@ export function ss58(publicKey: Uint8Array): string {
   return base58.encode(Buffer.concat([address, checksum(address)]));
 }
 
-/** Whether the text is such an address, checksum included: a request signed for a mistyped receiver is refused by everyone. */
+/** Whether the text is a Bittensor ss58 address with a valid checksum. A request signed for a mistyped receiver is refused by everyone. */
 export function isSs58(text: string): boolean {
   let bytes: Uint8Array;
   try {
@@ -45,7 +45,7 @@ export function isSs58(text: string): boolean {
   return bytes.length === 35 && bytes[0] === SS58_PREFIX && checksum(bytes.subarray(0, 33)).equals(bytes.subarray(33));
 }
 
-/** Why the bytes given as a seed are none, with the usual mistake that gives them. The seed itself is never repeated. */
+/** The likely mistake behind bytes that are not a seed, as a sentence to append. Never repeats the seed. */
 function notSeed(seed: Uint8Array): string {
   const text = Buffer.from(seed).toString("latin1").trim();
   if (seed.length === 0) return ' Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first.';
@@ -82,8 +82,8 @@ export function signed(key: Hotkey, request: SignedRequest): Record<string, stri
 
 /**
  * Nonces for one signer: the time in nanoseconds, never the same twice, since a receiver takes a repeated nonce for a
- * replay. The clock here counts milliseconds. The digits below are drawn at random, which keeps two processes that
- * sign with one hotkey apart, and counted up where a draw would not rise.
+ * replay. Date.now() counts milliseconds, so the sub-millisecond digits are random, which keeps two processes signing
+ * with one hotkey apart. When a draw would not rise above the last nonce, the last one plus one is used.
  */
 export function nonces(now: () => number = Date.now): () => bigint {
   let last = 0n;

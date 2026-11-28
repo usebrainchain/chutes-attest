@@ -22,7 +22,7 @@ const CALL_MS = 120_000;
 // last seconds of its minute.
 const NONCE_LIFE_S = 60;
 const NONCE_MARGIN_MS = 10_000;
-// An instance is called on a check of the last hour. Chutes moves and restarts instances, and an older check is made again.
+// A check is good for an hour: Chutes moves and restarts instances.
 const CHECK_LIFE_MS = 3_600_000;
 
 export interface Listing {
@@ -30,7 +30,7 @@ export interface Listing {
   chute: string;
   /** The instances Chutes listed with a well-formed key, each with the single-use nonces it issued for calls to it. */
   instances: { instance: string; e2eKey: string; nonces: string[] }[];
-  /** When the nonces stop being used: ten seconds before the earlier of the two times Chutes gives, counted from the asking. */
+  /** When the nonces stop being used, in milliseconds since the epoch: ten seconds before the earlier of Chutes' two expiry times. */
   until: number;
 }
 
@@ -72,7 +72,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
   const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = await json<{ instances?: unknown; nonce_expires_in?: unknown; nonce_expires_at?: unknown }>(response, asked);
   // Chutes says how long the nonces last and, by its own clock, when they lapse: they are used until the earlier.
   const until = Math.min(sent + Math.min(typeof lasts === "number" ? lasts : NONCE_LIFE_S, NONCE_LIFE_S) * 1000, typeof lapses === "number" ? lapses * 1000 : Infinity) - NONCE_MARGIN_MS;
-  // An instance listed with anything but a well-formed key is passed over, as is a nonce that is not one Chutes issues.
+  // Instances without a valid key are skipped, and so are malformed nonces.
   const listed = (Array.isArray(instances) ? (instances as unknown[]) : []).flatMap((entry) => {
     const { instance_id: instance, e2e_pubkey: e2eKey, nonces } = (typeof entry === "object" && entry !== null ? entry : {}) as { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown };
     return typeof instance === "string" && ID.test(instance) && isE2eKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [];
@@ -87,8 +87,8 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
 
 /**
  * Why a call was refused. An instance's own refusal is not opened: Chutes re-encrypts the request on its own channel to
- * the instance and forwards the instance's refusal as it came, so no reply key opens it. That is said, without the
- * ciphertext. Chutes' own refusals are plain text.
+ * the instance and forwards the instance's refusal still sealed for that channel, so no reply key opens it; the message
+ * says so and leaves the ciphertext out. Chutes' own refusals are plain text.
  */
 async function refused(response: Response, instance: string): Promise<string> {
   const text = await response.text().catch(() => "");
@@ -109,7 +109,7 @@ export interface CallOptions {
   checked: Checked;
   /** The request, as OpenAI's chat completions take it, with the model's id on Chutes. The answer comes whole: `stream` is refused. */
   body: object;
-  /** A listing to take the nonce from. A new one is asked for when it holds no nonce still good for the instance. Its nonce is spent. */
+  /** The listing the instance was checked from. Its nonces are spent; when none is left for the instance, a new listing is fetched and written into this object. */
   listing?: Listing;
   /** How long the call may take. Two minutes unless it is given. */
   timeoutMs?: number;
@@ -117,7 +117,7 @@ export interface CallOptions {
 }
 
 /**
- * The answer of a checked instance, as the bytes it sealed. Chutes bills a call once its instance has answered, so an
+ * Calls a checked instance and returns its decrypted answer. Chutes bills a call once its instance has answered, so an
  * answer that does not open has been paid for; a refusal before that costs nothing.
  */
 export function call(options: CallOptions): Promise<Buffer> {

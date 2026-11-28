@@ -1,7 +1,4 @@
-// The checks an instance's evidence has to pass before a request is sealed to its key: its TDX quote verifies to
-// Intel's root on an up-to-date platform with debug off, booted software Chutes publishes measurements for, report data
-// that binds the caller's nonce and the instance's key, evidence signed by the key the quote covers, and NVIDIA's signed verdict
-// on every GPU.
+// The checks an instance's evidence has to pass before a request is sealed to its key.
 import { createHash, createPublicKey, randomBytes, verify as verifySignature, X509Certificate, type JsonWebKey } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
@@ -23,7 +20,7 @@ export interface Check {
   detail: string;
 }
 
-/** A TDX quote verified to Intel's root, as the fields the checks read. */
+/** The fields of a verified TDX quote that the checks read. */
 export interface Quote {
   status: string;
   advisories: string[];
@@ -44,7 +41,7 @@ export interface Measurement {
   rtmr3?: unknown;
 }
 
-/** What an instance was checked on, as Chutes and NVIDIA sent it, with the verdict. It holds no key or signature of the caller's. */
+/** The evidence an instance was checked against, as Chutes and NVIDIA sent it, and the verdict. It holds none of the caller's credentials. */
 export interface EvidenceRecord {
   instance: string;
   nonce: string;
@@ -55,7 +52,7 @@ export interface EvidenceRecord {
   certificate: unknown;
   signature: unknown;
   attestedBody: unknown;
-  /** NVIDIA's reply, when NVIDIA was asked: only about evidence the enclave's key signed. */
+  /** NVIDIA's reply. Absent when an earlier check failed and NVIDIA was not asked. */
   nvidia?: unknown;
   measurement?: { name: unknown; version: unknown };
   tcb?: { status: string; advisories: string[] };
@@ -64,7 +61,7 @@ export interface EvidenceRecord {
 }
 
 /**
- * An instance put through every check, as `checkInstance` returns it, frozen. `call` takes only an object
+ * An instance put through the checks in order, as `checkInstance` returns it, frozen. `call` takes only an object
  * `checkInstance` returned, and reads what was checked from its own record of it, so a copy or an edited one is refused.
  */
 export interface Checked {
@@ -75,14 +72,14 @@ export interface Checked {
   /** The checks made, in order. A failed quote ends them, and any other failure leaves NVIDIA unasked, so there are 1, 6 or 7. */
   readonly checks: readonly Check[];
   readonly record: EvidenceRecord;
-  /** When the evidence was asked for, in milliseconds. */
+  /** When the evidence was requested, in milliseconds since the epoch. */
   readonly at: number;
 }
 
 export interface CheckOptions {
   auth: Auth;
   instance: string;
-  /** The key the listing names the instance with. */
+  /** The instance's `e2eKey` from `listInstances`. */
   e2eKey: string;
   /** Chutes' published measurements. Fetched when left out. */
   measurements?: Measurement[];
@@ -108,8 +105,9 @@ export const checkOf = (checked: unknown): { instance: string; e2eKey: string; p
 const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").update(data).digest();
 
 /**
- * The quote as verified to Intel's root, or why it does not verify, collateral past its date included. Throws when
- * Intel's collateral cannot be had, which says nothing about the quote. The collateral is fetched unless it is passed.
+ * Verifies a TDX quote to Intel's root. Returns its fields, or a string saying why it does not verify (expired
+ * collateral included). Throws when the collateral cannot be fetched, which says nothing about the quote. Fetches the
+ * collateral unless it is passed.
  */
 export async function verifyQuote(quote: Uint8Array, { collateral, now = Date.now }: { collateral?: Collateral; now?: () => number } = {}): Promise<Quote | string> {
   if (!(quote instanceof Uint8Array)) throw new TypeError('The quote must be bytes, not a string: Chutes sends it in base64, so pass Buffer.from(text, "base64").');
@@ -231,7 +229,7 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
 }
 
 /**
- * An instance's evidence, fetched with a fresh nonce, put through all seven checks. Throws when a check could not be
+ * An instance's evidence, fetched with a fresh nonce, put through the checks in order. Throws when a check could not be
  * made (Chutes, Intel or NVIDIA did not answer), which says nothing about the instance.
  */
 export function checkInstance({ auth, instance, e2eKey, measurements, collateral, fetch }: CheckOptions): Promise<Checked> {
@@ -268,7 +266,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
 
   const { status, advisories, mrtd, rtmrs, reportData } = report;
   const same = (published: unknown, measured: string): boolean => typeof published === "string" && published.toUpperCase() === measured;
-  // An entry that is not an object names no measurement, and is passed over.
+  // Entries that are not objects are skipped.
   const measurement = measurements.find((entry) => typeof entry === "object" && entry !== null && same(entry.mrtd, mrtd) && rtmrs.every((rtmr, i) => same(entry[`rtmr${i}` as "rtmr0"], rtmr)));
   // The instance hashes the nonce and its key as the texts they travel as: hex and base64.
   const bound = sha256(nonce + e2eKey);
