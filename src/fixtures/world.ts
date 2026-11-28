@@ -3,7 +3,7 @@
 import { createCipheriv, createDecipheriv, createHash, generateKeyPairSync, hkdfSync, randomBytes, sign, type KeyObject } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-import { ml_kem768 } from "@noble/post-quantum/ml-kem";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { base58 } from "@scure/base";
 import { verify } from "@scure/sr25519";
 

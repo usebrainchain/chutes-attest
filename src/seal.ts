@@ -5,7 +5,7 @@
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 
-import { ml_kem768 } from "@noble/post-quantum/ml-kem";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 
 const KEM_CIPHERTEXT = 1088;
 const KEM_MODULUS = 3329;
@@ -16,12 +16,13 @@ const derive = (secret: Uint8Array, kem: Uint8Array, info: string): Buffer => Bu
 
 /**
  * Whether the text is an ML-KEM-768 key as FIPS 203 has the sender check it: 1,184 bytes whose 12-bit coefficients are
- * all below the modulus. `@noble/post-quantum` 0.4.1 makes the same check and lets larger coefficients through.
+ * all below the modulus. `@noble/post-quantum` makes the same check when it encapsulates from 0.7 on, and let larger
+ * coefficients through before; this one refuses such a key before anything is sealed to it, whatever version is installed.
  */
 export function isKey(text: unknown): text is string {
   if (typeof text !== "string") return false;
   const key = Buffer.from(text, "base64");
-  if (key.length !== ml_kem768.publicKeyLen) return false;
+  if (key.length !== ml_kem768.lengths.publicKey) return false;
   for (let i = 0; i < key.length - 32; i += 3) {
     if ((key[i]! | ((key[i + 1]! & 0x0f) << 8)) >= KEM_MODULUS || ((key[i + 1]! >> 4) | (key[i + 2]! << 4)) >= KEM_MODULUS) return false;
   }

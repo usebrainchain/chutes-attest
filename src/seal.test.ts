@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 
-import { ml_kem768 } from "@noble/post-quantum/ml-kem";
+import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 import { describe, expect, it } from "vitest";
 
 import { ANSWER, instance, sealReply, unseal } from "./fixtures/world.js";

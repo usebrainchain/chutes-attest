@@ -83,7 +83,7 @@ Chutes bills a call once its instance has answered. An answer that does not open
 
 ## Limits it keeps
 
-- An instance key is taken only as FIPS 203 has the sender check it: 1,184 bytes whose coefficients are all below the modulus. `@noble/post-quantum` 0.4.1 lets larger ones through.
+- An instance key is taken only as FIPS 203 has the sender check it: 1,184 bytes whose coefficients are all below the modulus. `@noble/post-quantum` 0.7 checks this too when it encapsulates, and versions before it let larger coefficients through, so the package checks before it seals anything, whichever version is installed.
 - An answer is unpacked to at most 32 MiB.
 - Every request has a timeout: 15 seconds for the instance list, 60 for evidence, 30 for every other read and two minutes for a call unless `timeoutMs` says otherwise. A refused reply's body that is not read is cancelled.
 - Chute ids, instance ids and nonces are taken only as the plain ones Chutes issues before they go into a path or a header. An API key that would put a space or a line break into a header is refused without being repeated.
