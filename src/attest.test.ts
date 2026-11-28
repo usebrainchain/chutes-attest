@@ -188,6 +188,21 @@ describe("an instance's checks", () => {
     expect(checked.checks.filter((one) => !one.passed).map(({ id, detail }) => `${id}: ${detail}`)).toEqual([expect.stringMatching(failed)]);
   });
 
+  it("fail when NVIDIA refuses the GPU evidence, and throw when NVIDIA times out, is busy or fails", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const asked = () => examine({ auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
+    const nvidia = (status: number) => (chutes.state.override = (input) => (input.endsWith("/v3/attest/gpu") ? Response.json({ detail: "evidence does not parse" }, { status }) : undefined));
+    nvidia(400);
+    const checked = await asked();
+    expect(checked.passed).toBe(false);
+    expect(checked.checks.at(-1)).toEqual({ id: "gpu", passed: false, detail: "NVIDIA's attestation service answered 400: evidence does not parse" });
+    for (const status of [408, 429, 500, 503]) {
+      nvidia(status);
+      await expect(asked(), String(status)).rejects.toThrow(`NVIDIA's attestation service answered ${status}`);
+    }
+  });
+
   it("ask NVIDIA nothing about evidence that failed an earlier check", async () => {
     const { chutes, checked } = await run(["inst-a"], { quote: (quote) => (quote.debug = true) });
     expect(outcome(checked.checks)).toEqual(ALL.slice(0, 6).map(([id]) => [id, id !== "debug"]));

@@ -175,7 +175,16 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
   };
   if (!Array.isArray(evidence) || evidence.length === 0 || !evidence.every(isGpu)) return refused("the evidence names no GPU");
   const body = JSON.stringify({ nonce, arch: evidence[0]!.arch, evidence_list: evidence.map(({ evidence: report, certificate }) => ({ evidence: report, certificate })), claims_version: "3.0" });
-  const tokens = await read<[[string, string], Record<string, string>]>(get, `${NVIDIA}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body }, "NVIDIA's attestation service", READ_MS);
+  const what = "NVIDIA's attestation service";
+  const response = await ask(get, `${NVIDIA}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(READ_MS) }, what);
+  // NVIDIA refusing the evidence the enclave signed is about the instance. A timeout, a rate limit or a failure of
+  // NVIDIA's own is not, and is thrown.
+  if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429) return refused(`${what} ${await refusal(response)}`);
+  if (!response.ok) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error(`${what} answered ${response.status}`);
+  }
+  const tokens = await json<[[string, string], Record<string, string>]>(response, what);
   let overall: ReturnType<typeof jwt>;
   try {
     overall = jwt(tokens[0][1]);
