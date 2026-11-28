@@ -139,6 +139,16 @@ describe("a call", () => {
     expect(chutes.state.invoked).toEqual([]);
   });
 
+  it("says, before anything is sent, when the checked instance was listed for another chute than the one it is called with", async () => {
+    const { chutes, calls } = await ready();
+    await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    const listings = chutes.state.listings;
+    const wrong = new TypeError(`Instance inst-a was listed for chute ${CHUTE}, not chute-2: call it with the chute it was listed for.`);
+    await expect(calls({ chute: "chute-2" })).rejects.toThrow(wrong);
+    await expect(calls({ chute: "chute-2", listing: { chute: "chute-2", instances: [], until: chutes.state.clock + 30_000 } })).rejects.toThrow(wrong);
+    expect([chutes.state.listings, chutes.state.invoked.length]).toEqual([listings, 0]);
+  });
+
   it("writes a listing it asked for back into the one it was given, so ten nonces cost one listing", async () => {
     const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
@@ -151,7 +161,9 @@ describe("a call", () => {
   it("says apart a listing that names other instances, one that names none, and nonces that lapse before they can be used", async () => {
     const { chutes, calls } = await ready();
     chutes.state.named = ["inst-b"];
-    await expect(calls()).rejects.toThrow("Chutes names a few instances at random, and this listing does not name instance inst-a: list again, or check an instance it names");
+    await expect(calls()).rejects.toThrow(`Chutes names a few instances at random, and the list call asked for, for chute ${CHUTE}, does not name instance inst-a: pass the listing the instance was checked from`);
+    const spent = { chute: CHUTE, instances: [], until: chutes.state.clock + 30_000 };
+    await expect(calls({ listing: spent })).rejects.toThrow(`Chutes names a few instances at random, and the new list for chute ${CHUTE} does not name instance inst-a: list again, or check an instance it names`);
     chutes.state.named = [];
     await expect(calls()).rejects.toThrow(`Chutes lists no instance for chute ${CHUTE} now`);
     chutes.state.named = undefined;

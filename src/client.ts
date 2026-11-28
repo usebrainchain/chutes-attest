@@ -7,6 +7,10 @@ import { ask, ID, json, read, reason, refusal, refusalOf } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
 
 export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
+// The chute each instance was last listed for, so a call to one under another chute is told so before it is sent.
+// Instance ids come and go, so only the latest are kept.
+const listedFor = new Map<string, string>();
+const LISTED_KEPT = 4096;
 const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const READ_MS = 30_000;
 const LISTING_MS = 15_000;
@@ -69,6 +73,11 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
     const { instance_id: instance, e2e_pubkey: e2eKey, nonces } = (typeof entry === "object" && entry !== null ? entry : {}) as { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown };
     return typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [];
   });
+  for (const { instance } of listed) {
+    listedFor.delete(instance);
+    listedFor.set(instance, chute);
+  }
+  while (listedFor.size > LISTED_KEPT) listedFor.delete(listedFor.keys().next().value!);
   return { chute, instances: listed, until };
 }
 
@@ -129,6 +138,8 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   const { instance, e2eKey } = kept;
   if (!ID.test(chute) || !ID.test(instance)) throw new TypeError(`"${ID.test(chute) ? instance : chute}" is not an id as Chutes issues them.`);
   if (listing && listing.chute !== chute) throw new TypeError(`The listing is for chute ${String(listing.chute)}, not ${chute}.`);
+  const ownChute = listedFor.get(instance);
+  if (ownChute && ownChute !== chute) throw new TypeError(`Instance ${instance} was listed for chute ${ownChute}, not ${chute}: call it with the chute it was listed for.`);
   if (!kept.passed) throw new Error(`instance ${instance} did not pass its checks`);
   if (now() - kept.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
   // A body the instance cannot use is refused here: there, it would come back as a refusal nobody can read.
@@ -146,7 +157,8 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
     if (fresh.until <= now()) throw new Error("Chutes' nonces lapse before they can be used: check this machine's clock against Chutes'");
     if (fresh.instances.length === 0) throw new Error(`Chutes lists no instance for chute ${chute} now`);
     listed = fresh.instances.find((one) => one.instance === instance);
-    if (!listed) throw new Error(`Chutes names a few instances at random, and this listing does not name instance ${instance}: list again, or check an instance it names`);
+    if (!listed && listing) throw new Error(`Chutes names a few instances at random, and the new list for chute ${chute} does not name instance ${instance}: list again, or check an instance it names`);
+    if (!listed) throw new Error(`Chutes names a few instances at random, and the list call asked for, for chute ${chute}, does not name instance ${instance}: pass the listing the instance was checked from`);
   }
   // A new key is a new enclave under the old name: what was checked is gone, and a request sealed to it would not open.
   if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again`);

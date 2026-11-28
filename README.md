@@ -78,7 +78,7 @@ Collateral past its date fails the `quote` check. While Intel's service and Phal
 - an instance list of another chute;
 - `stream` with any value but `false`. The answer comes whole.
 
-When a new list does not name the instance, the error says so: Chutes names a few at random, so asking again may name it. When the nonces it gives lapse before they can be used, the error says to check the clock against Chutes'.
+Pass `call` the `listing` the instance was checked from. Without one, `call` asks for a new list, and since Chutes names a few instances at random it may not name the checked one; the error then says to pass the listing. When a new list made in place of a spent one does not name the instance, the error says so, and asking again may name it. When the nonces lapse before they can be used, the error says to check the clock against Chutes'. An instance called with another chute than the one it was listed for is refused before anything is sent.
 
 Chutes bills a call once its instance has answered it. An answer that does not open has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
 
