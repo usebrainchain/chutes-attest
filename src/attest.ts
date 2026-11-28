@@ -104,6 +104,15 @@ export const checkOf = (checked: unknown): { instance: string; e2eKey: string; p
 
 const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").update(data).digest();
 
+// A result is frozen all the way down, so the record a caller keeps reads as it was checked. A value is frozen before
+// what it holds, so a value met twice is passed over the second time.
+function frozen<T>(value: T): T {
+  if (typeof value !== "object" || value === null || Object.isFrozen(value)) return value;
+  Object.freeze(value);
+  for (const inner of Object.values(value)) frozen(inner);
+  return value;
+}
+
 /**
  * Verifies a TDX quote to Intel's root. Returns its fields, or a string saying why it does not verify (expired
  * collateral included). Throws when the collateral cannot be fetched, which says nothing about the quote. Fetches the
@@ -257,7 +266,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
     const passed = checks.length === 7 && checks.every((check) => check.passed);
     const { gpu_evidence: gpuEvidence, certificate, signature, attested_body: attestedBody } = evidence;
     const record: EvidenceRecord = { instance, nonce, e2eKey, quote: sent, gpuEvidence, certificate, signature, attestedBody, ...more, verdict: { verified: passed, checks }, fetchedAt: new Date(at).toISOString() };
-    const checked: Checked = Object.freeze({ instance, e2eKey, passed, checks: Object.freeze(checks), record, at });
+    const checked: Checked = frozen({ instance, e2eKey, passed, checks, record, at });
     issued.set(checked, { instance, e2eKey, passed, at });
     return checked;
   };

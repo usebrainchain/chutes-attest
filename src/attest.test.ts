@@ -218,6 +218,15 @@ describe("an instance's checks", () => {
     expect(checked.checks.filter((one) => !one.passed).map(({ id, detail }) => `${id}: ${detail}`)).toEqual([expect.stringMatching(failed)]);
   });
 
+  it("return a result frozen all the way down, the record included", async () => {
+    const { checked } = await run(["inst-a"]);
+    const parts = [checked, checked.checks, checked.checks[0], checked.record, checked.record.verdict, checked.record.verdict.checks, checked.record.tcb, checked.record.tcb!.advisories, checked.record.measurement, checked.record.gpuEvidence, checked.record.nvidia];
+    for (const part of parts) expect(Object.isFrozen(part)).toBe(true);
+    expect(() => ((checked.checks[0] as { passed: boolean }).passed = false)).toThrow(TypeError);
+    expect(() => ((checked.record as { e2eKey: string }).e2eKey = "another key")).toThrow(TypeError);
+    expect(() => (checked.record.tcb!.advisories as string[]).push("INTEL-SA-00000")).toThrow(TypeError);
+  });
+
   it("fail when NVIDIA refuses the GPU evidence, and throw when NVIDIA times out, is busy or fails", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
