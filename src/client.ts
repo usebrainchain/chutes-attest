@@ -3,7 +3,7 @@
 // holder of the one-time key inside the request can open the answer.
 import { CHUTES_API, checkOf, type Checked } from "./attest.js";
 import { authorize, type Auth } from "./auth.js";
-import { ID, read, refusal } from "./http.js";
+import { ID, json, read, refusal } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
 
 export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
@@ -59,13 +59,14 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
     throw new Error("Chutes refuses for lack of balance");
   }
   if (!response.ok) throw new Error(`the instance listing ${await refusal(response)}`);
-  const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = (await response.json()) as { instances?: { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown }[]; nonce_expires_in?: unknown; nonce_expires_at?: unknown };
+  const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = await json<{ instances?: unknown; nonce_expires_in?: unknown; nonce_expires_at?: unknown }>(response, "the instance listing");
   // Chutes says how long the nonces last and, by its own clock, when they lapse: they are used until the earlier.
   const until = Math.min(asked + Math.min(typeof lasts === "number" ? lasts : NONCE_LIFE_S, NONCE_LIFE_S) * 1000, typeof lapses === "number" ? lapses * 1000 : Infinity) - NONCE_MARGIN_MS;
   // An instance listed with anything but a well-formed key is passed over, as is a nonce that is not one Chutes issues.
-  const listed = (Array.isArray(instances) ? instances : []).flatMap(({ instance_id: instance, e2e_pubkey: e2eKey, nonces }) =>
-    typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [],
-  );
+  const listed = (Array.isArray(instances) ? (instances as unknown[]) : []).flatMap((entry) => {
+    const { instance_id: instance, e2e_pubkey: e2eKey, nonces } = (typeof entry === "object" && entry !== null ? entry : {}) as { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown };
+    return typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [];
+  });
   return { chute, instances: listed, until };
 }
 

@@ -130,6 +130,8 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
     nvidiaAsked: 0,
     invoked: [] as { instance: string; nonce: string; headers: Record<string, string> }[],
     cancelled: 0,
+    /** What Chutes or NVIDIA answer a request with, where the test puts something else in place of the reply. */
+    override: undefined as ((input: string) => Response | undefined) | undefined,
   };
 
   const listing = () => {
@@ -206,6 +208,8 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
 
   const fetch = (async (input: string, init: RequestInit = {}) => {
     const headers = (init.headers ?? {}) as Record<string, string>;
+    const replaced = state.override?.(input);
+    if (replaced) return replaced;
     if (input === CHUTES_MODELS) return Response.json({ object: "list", data: [{ id: MODEL, chute_id: CHUTE, confidential_compute: true }, { id: "lab/plain", chute_id: "chute-plain", confidential_compute: false }] });
     if (input === `${NVIDIA}/.well-known/jwks.json`) return Response.json({ keys: state.bend.keySet?.keys ?? [{ ...nvidia.publicKey.export({ format: "jwk" }), kid: KID }] });
     if (input === `${NVIDIA}/v3/attest/gpu`) return Response.json(state.bend.nvidiaReply ?? judged(JSON.parse(init.body as string) as never));

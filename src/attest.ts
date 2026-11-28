@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
 import { authorize, type Auth } from "./auth.js";
-import { ID, read, reason, refusal } from "./http.js";
+import { ID, json, read, reason, refusal } from "./http.js";
 import { isKey } from "./seal.js";
 
 export const CHUTES_API = "https://api.chutes.ai";
@@ -151,9 +151,10 @@ const nvidiaKeys = new Map<string, JsonWebKey>();
 async function nvidiaKey(get: typeof fetch, kid: unknown): Promise<JsonWebKey | undefined> {
   if (typeof kid !== "string") return undefined;
   if (!nvidiaKeys.has(kid)) {
-    const { keys } = await read<{ keys: (JsonWebKey & { kid: string })[] }>(get, `${NVIDIA}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
+    const { keys } = await read<{ keys?: unknown }>(get, `${NVIDIA}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
+    if (!Array.isArray(keys)) throw new Error("NVIDIA's key set holds no list of keys");
     nvidiaKeys.clear();
-    for (const jwk of keys) nvidiaKeys.set(jwk.kid, jwk);
+    for (const jwk of keys as (JsonWebKey & { kid?: unknown })[]) if (typeof jwk === "object" && jwk !== null && typeof jwk.kid === "string") nvidiaKeys.set(jwk.kid, jwk);
   }
   return nvidiaKeys.get(kid);
 }
@@ -226,7 +227,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   const url = `${CHUTES_API}/instances/${instance}/evidence?nonce=${nonce}`;
   const response = await get(url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) });
   if (!response.ok) throw new Error(`instance ${instance}'s evidence ${await refusal(response)}`);
-  const evidence = (await response.json()) as Record<string, unknown>;
+  const evidence = await json<Record<string, unknown>>(response, `instance ${instance}'s evidence`);
   if (typeof evidence.quote !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);
 
   const done = (checks: Check[], more: Partial<EvidenceRecord> = {}): Checked => {
@@ -242,7 +243,8 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
 
   const { status, advisories, mrtd, rtmrs, reportData } = report;
   const same = (published: unknown, measured: string): boolean => typeof published === "string" && published.toUpperCase() === measured;
-  const measurement = measurements.find((entry) => same(entry.mrtd, mrtd) && rtmrs.every((rtmr, i) => same(entry[`rtmr${i}` as "rtmr0"], rtmr)));
+  // An entry that is not an object names no measurement, and is passed over.
+  const measurement = measurements.find((entry) => typeof entry === "object" && entry !== null && same(entry.mrtd, mrtd) && rtmrs.every((rtmr, i) => same(entry[`rtmr${i}` as "rtmr0"], rtmr)));
   // The instance hashes the nonce and its key as the texts they travel as: hex and base64.
   const bound = sha256(nonce + e2eKey);
   let sender: string | null;

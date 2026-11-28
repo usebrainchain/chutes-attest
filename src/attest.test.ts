@@ -192,6 +192,29 @@ describe("an instance's checks", () => {
     await expect(asked("inst-gone")).rejects.toThrow("instance inst-gone's evidence answered 404: Instance not found");
   });
 
+  it("throw naming the service when a reply is not JSON or holds no object, and pass over a measurement that is none", async () => {
+    // NVIDIA's token names a key id no earlier test used, so its key set is read again whatever the process holds.
+    const chutes = world(["inst-a"], { keySet: { kid: "unseen-1", keys: [] } });
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const asked = () => examine({ auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
+    const replies: [string, string, string][] = [
+      ["/evidence?", "<html>bad gateway</html>", "instance inst-a's evidence was not JSON"],
+      ["/evidence?", "null", "instance inst-a's evidence held no JSON object"],
+      ["/servers/tdx/measurements", "<html>", "Chutes' measurements was not JSON"],
+      ["/.well-known/jwks.json", JSON.stringify({ keys: null }), "NVIDIA's key set holds no list of keys"],
+      ["/v3/attest/gpu", "not json", "NVIDIA's attestation service was not JSON"],
+    ];
+    for (const [path, body, message] of replies) {
+      chutes.state.override = (input) => (input.includes(path) ? new Response(body) : undefined);
+      const thrown = await asked().catch((error: unknown) => error as Error);
+      expect(thrown, path).toBeInstanceOf(Error);
+      expect((thrown as Error).message).toBe(message);
+    }
+    chutes.state.bend.keySet = undefined;
+    chutes.state.override = (input) => (input.endsWith("/servers/tdx/measurements") ? Response.json([null, 7, MEASUREMENT]) : undefined);
+    expect((await asked()).passed).toBe(true);
+  });
+
   it("are the public ones only: a nonce, a stand-in for Intel or a clock passed to checkInstance is not used", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
