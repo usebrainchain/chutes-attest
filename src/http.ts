@@ -6,6 +6,15 @@ export const ID = /^[\w-]{1,64}$/;
 
 export const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
+/** The reply to a request, or an error naming the service when none came: the network failed or the time ran out. */
+export async function ask(get: typeof fetch, url: string, init: RequestInit, what: string): Promise<Response> {
+  try {
+    return await get(url, init);
+  } catch (error) {
+    throw new Error(`${what} did not answer: ${reason(error)}`, { cause: error });
+  }
+}
+
 /** A reply's body as a JSON object or list, or an error naming the service when it is not one. */
 export async function json<T>(response: Response, what: string): Promise<T> {
   let text: string;
@@ -26,7 +35,7 @@ export async function json<T>(response: Response, what: string): Promise<T> {
 
 /** The JSON a service answered, or an error naming the service and the status. */
 export async function read<T>(get: typeof fetch, url: string, init: RequestInit, what: string, within: number): Promise<T> {
-  const response = await get(url, { ...init, signal: AbortSignal.timeout(within) });
+  const response = await ask(get, url, { ...init, signal: AbortSignal.timeout(within) }, what);
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error(`${what} answered ${response.status}`);

@@ -8,7 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
 import { authorize, type Auth } from "./auth.js";
-import { ID, json, read, reason, refusal } from "./http.js";
+import { ask, ID, json, read, reason, refusal } from "./http.js";
 import { isKey } from "./seal.js";
 
 export const CHUTES_API = "https://api.chutes.ai";
@@ -111,7 +111,11 @@ const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").updat
  */
 export async function verifyQuote(quote: Buffer, { collateral, now = Date.now() }: { collateral?: Collateral; now?: number } = {}): Promise<Quote | string> {
   // Intel signs the collateral whoever serves it, so Phala's cache of it stands in when Intel's own service does not answer.
-  collateral ??= await getCollateralFromPcs(quote).catch(() => getCollateral(PHALA_PCCS_URL, quote));
+  collateral ??= await getCollateralFromPcs(quote).catch((intel: unknown) =>
+    getCollateral(PHALA_PCCS_URL, quote).catch((phala: unknown) => {
+      throw new AggregateError([intel, phala], "Intel's collateral for the quote could be had from neither Intel's service nor Phala's cache");
+    }),
+  );
   let verified: ReturnType<typeof dcapVerify>;
   try {
     verified = dcapVerify(quote, collateral, Math.floor(now / 1000));
@@ -225,7 +229,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   if (!Array.isArray(measurements)) throw new Error("Chutes' measurements are not a list");
   const at = now();
   const url = `${CHUTES_API}/instances/${instance}/evidence?nonce=${nonce}`;
-  const response = await get(url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) });
+  const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) }, `instance ${instance}'s evidence`);
   if (!response.ok) throw new Error(`instance ${instance}'s evidence ${await refusal(response)}`);
   const evidence = await json<Record<string, unknown>>(response, `instance ${instance}'s evidence`);
   if (typeof evidence.quote !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);

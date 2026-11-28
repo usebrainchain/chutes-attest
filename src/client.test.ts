@@ -154,6 +154,25 @@ describe("a call", () => {
     await expect(second.calls()).rejects.toThrow("Chutes refuses for lack of balance");
   });
 
+  it("names the instance and keeps the cause when no reply came, and says Chutes may have billed", async () => {
+    const { chutes, calls } = await ready();
+    const lost = new TypeError("fetch failed");
+    chutes.state.answers.set("inst-a", () => {
+      throw lost;
+    });
+    const thrown = (await calls().catch((error: unknown) => error)) as Error;
+    expect(thrown.message).toBe("the call to instance inst-a got no reply: fetch failed. If the request reached the instance, Chutes may have billed it.");
+    expect(thrown.cause).toBe(lost);
+    chutes.state.answers.set("inst-a", () => new Response(new ReadableStream({ pull: (controller) => controller.error(new Error("socket hang up")) })));
+    const cut = (await calls().catch((error: unknown) => error)) as Error;
+    expect(cut.message).toBe("the answer from instance inst-a could not be read: socket hang up. Chutes has billed it.");
+    chutes.state.override = (input) => (input.includes("/e2e/instances/") ? Promise.reject(new TypeError("fetch failed")) : undefined);
+    chutes.state.clock += 60_000;
+    const unlisted = (await calls().catch((error: unknown) => error)) as Error;
+    expect(unlisted.message).toBe("the instance listing did not answer: fetch failed");
+    expect(unlisted.cause).toBeInstanceOf(TypeError);
+  });
+
   it("does not hand back an answer that does not open under the reply key", async () => {
     const answers: [string, (request: Record<string, unknown>) => Response][] = [
       ["plain JSON", () => new Response(ANSWER)],
@@ -167,7 +186,9 @@ describe("a call", () => {
     for (const [name, answer] of answers) {
       const { chutes, calls } = await ready();
       chutes.state.answers.set("inst-a", answer);
-      await expect(calls(), name).rejects.toThrow(/^the answer from instance inst-a did not open: /);
+      const thrown = (await calls().catch((error: unknown) => error)) as Error;
+      expect(thrown.message, name).toMatch(/^the answer from instance inst-a did not open: /);
+      expect(thrown.cause, name).toBeInstanceOf(Error);
     }
   });
 });

@@ -3,7 +3,7 @@
 // holder of the one-time key inside the request can open the answer.
 import { CHUTES_API, checkOf, type Checked } from "./attest.js";
 import { authorize, type Auth } from "./auth.js";
-import { ID, json, read, refusal } from "./http.js";
+import { ask, ID, json, read, reason, refusal } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
 
 export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
@@ -53,7 +53,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
   const url = `${CHUTES_API}/e2e/instances/${chute}`;
   // A nonce's minute runs from when Chutes issued it, which is before the listing arrives.
   const asked = now();
-  const response = await get(url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(LISTING_MS) });
+  const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(LISTING_MS) }, "the instance listing");
   if (response.status === 402) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error("Chutes refuses for lack of balance");
@@ -124,16 +124,26 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   const sealed = seal(e2eKey, body);
   const url = `${CHUTES_API}/e2e/invoke`;
   const headers = { ...authorize(auth, "POST", url, sealed.blob), "x-chute-id": chute, "x-instance-id": instance, "x-e2e-nonce": token, "x-e2e-stream": "false", "x-e2e-path": "/v1/chat/completions", "content-type": "application/octet-stream" };
-  const response = await get(url, { method: "POST", headers, body: sealed.blob, signal: AbortSignal.timeout(timeoutMs) });
+  let response: Response;
+  try {
+    response = await get(url, { method: "POST", headers, body: sealed.blob, signal: AbortSignal.timeout(timeoutMs) });
+  } catch (error) {
+    throw new Error(`the call to instance ${instance} got no reply: ${reason(error)}. If the request reached the instance, Chutes may have billed it.`, { cause: error });
+  }
   if (response.status === 402) {
     await response.body?.cancel().catch(() => undefined);
     throw new Error("Chutes refuses for lack of balance");
   }
   if (!response.ok) throw new Error(`instance ${instance} ${await refusal(response)}`);
-  const blob = Buffer.from(await response.arrayBuffer());
+  let blob: Buffer;
+  try {
+    blob = Buffer.from(await response.arrayBuffer());
+  } catch (error) {
+    throw new Error(`the answer from instance ${instance} could not be read: ${reason(error)}. Chutes has billed it.`, { cause: error });
+  }
   try {
     return open(blob, sealed.replyKey);
   } catch (error) {
-    throw new Error(`the answer from instance ${instance} did not open: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(`the answer from instance ${instance} did not open: ${reason(error)}`, { cause: error });
   }
 }

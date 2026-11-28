@@ -131,7 +131,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
     invoked: [] as { instance: string; nonce: string; headers: Record<string, string> }[],
     cancelled: 0,
     /** What Chutes or NVIDIA answer a request with, where the test puts something else in place of the reply. */
-    override: undefined as ((input: string) => Response | undefined) | undefined,
+    override: undefined as ((input: string) => Response | Promise<Response> | undefined) | undefined,
   };
 
   const listing = () => {

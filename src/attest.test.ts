@@ -2,7 +2,7 @@ import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type { Collateral } from "@phala/dcap-qvl";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { checkInstance, CHUTES_API, examine, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
 import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
@@ -23,6 +23,22 @@ describe("a quote against Intel's root", () => {
     const verified = (await verifyQuote(quote, { collateral: kept.collateral, now: at })) as Quote;
     expect(verified).toMatchObject({ status: "UpToDate", advisories: [], debug: false, mrtd: kept.mrtd, rtmrs: kept.rtmrs });
     expect(verified.reportData.subarray(0, 32).equals(sha256(kept.nonce + kept.e2eKey))).toBe(true);
+  });
+
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("throws with both reasons when neither Intel's service nor Phala's cache gives the collateral", async () => {
+    // dcap-qvl fetches the collateral with the global fetch.
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      asked.push(new URL(String(input)).host);
+      throw new TypeError("fetch failed");
+    });
+    const thrown = (await verifyQuote(quote).catch((error: unknown) => error)) as AggregateError;
+    expect(thrown).toBeInstanceOf(AggregateError);
+    expect(thrown.message).toBe("Intel's collateral for the quote could be had from neither Intel's service nor Phala's cache");
+    expect(thrown.errors).toHaveLength(2);
+    expect(new Set(asked).size).toBe(2);
   });
 
   it("verifies no quote with a byte changed in the report, its attributes or its signature, and none on collateral past its date", async () => {
@@ -190,6 +206,11 @@ describe("an instance's checks", () => {
     chutes.state.down.evidence = true;
     await expect(asked()).rejects.toThrow("instance inst-a's evidence answered 503: down");
     await expect(asked("inst-gone")).rejects.toThrow("instance inst-gone's evidence answered 404: Instance not found");
+    chutes.state.down.evidence = false;
+    chutes.state.override = (input) => (input.includes("/evidence?") ? Promise.reject(new TypeError("fetch failed")) : undefined);
+    const thrown = (await asked().catch((error: unknown) => error)) as Error;
+    expect(thrown.message).toBe("instance inst-a's evidence did not answer: fetch failed");
+    expect(thrown.cause).toBeInstanceOf(TypeError);
   });
 
   it("throw naming the service when a reply is not JSON or holds no object, and pass over a measurement that is none", async () => {
