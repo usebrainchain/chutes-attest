@@ -1,7 +1,7 @@
 // Calls to a checked instance over Chutes' end-to-end encrypted route. Chutes' standard route does not say which machine
 // answered; this one does, since only the instance holding the key a request is sealed to can open it, and only the
 // holder of the one-time key inside the request can open the answer.
-import { CHUTES_API, type Checked } from "./attest.js";
+import { CHUTES_API, checkOf, type Checked } from "./attest.js";
 import { authorize, type Auth } from "./auth.js";
 import { ID, read, refusal } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
@@ -70,7 +70,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
 export interface CallOptions {
   auth: Auth;
   chute: string;
-  /** The instance as `checkInstance` found it. One that did not pass, or was checked more than an hour ago, is not called. */
+  /** The object `checkInstance` returned. One that did not pass, was checked more than an hour ago, or did not come from `checkInstance` is not called. */
   checked: Checked;
   /** The request, as OpenAI's chat completions take it, with the model's id on Chutes. The answer comes whole: `stream` is refused. */
   body: object;
@@ -79,17 +79,23 @@ export interface CallOptions {
   /** How long the call may take. Two minutes unless it is given. */
   timeoutMs?: number;
   fetch?: typeof fetch;
-  now?: () => number;
 }
 
 /**
  * The answer of a checked instance, as the bytes it sealed. Chutes bills a call once its instance has answered, so an
  * answer that does not open has been paid for; a refusal before that costs nothing.
  */
-export async function call({ auth, chute, checked, body, listing, timeoutMs = CALL_MS, fetch: get = fetch, now = Date.now }: CallOptions): Promise<Buffer> {
-  const { instance, e2eKey } = checked;
-  if (!checked.passed) throw new Error(`instance ${instance} did not pass its checks`);
-  if (now() - checked.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
+export function call(options: CallOptions): Promise<Buffer> {
+  return send(options, Date.now);
+}
+
+/** `call` on the tests' clock. */
+export async function send({ auth, chute, checked, body, listing, timeoutMs = CALL_MS, fetch: get = fetch }: CallOptions, now: () => number): Promise<Buffer> {
+  const kept = checkOf(checked);
+  if (!kept) throw new TypeError("checked is not a result of checkInstance: pass the object it returned");
+  const { instance, e2eKey } = kept;
+  if (!kept.passed) throw new Error(`instance ${instance} did not pass its checks`);
+  if (now() - kept.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
   if ((body as { stream?: unknown }).stream === true) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
   const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
   let listed = entry(listing);

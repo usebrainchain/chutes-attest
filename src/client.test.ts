@@ -2,20 +2,22 @@ import { randomBytes } from "node:crypto";
 
 import { describe, expect, it } from "vitest";
 
-import { checkInstance } from "./attest.js";
+import { examine, type Checked } from "./attest.js";
+import type { Auth } from "./auth.js";
 import { hotkey } from "./btauth.js";
-import { call, chuteOf, listInstances } from "./client.js";
-import { ANSWER, CHUTE, instance, MODEL, refusal, sealReply, world } from "./fixtures/world.js";
+import { call, chuteOf, listInstances, send, type CallOptions } from "./client.js";
+import { ANSWER, CHUTE, instance, MODEL, refusal, sealReply, world, type Bend } from "./fixtures/world.js";
 
 const KEY = { key: "cpk-test" };
 const ASKED = { model: MODEL, messages: [{ role: "user", content: "Reply with the single word: ok" }], max_tokens: 64 };
 
-/** A world with its instances, and inst-a checked under the key the listing names. */
-async function ready(ids = ["inst-a", "inst-b"], auth: Parameters<typeof checkInstance>[0]["auth"] = KEY) {
-  const chutes = world(ids);
+/** A world with its instances, inst-a checked under the key the listing names, and a call on the world's clock. */
+async function ready(ids = ["inst-a", "inst-b"], bend: Bend = {}, auth: Auth = KEY) {
+  const chutes = world(ids, bend);
   const { fetch, quote, now } = chutes;
-  const checked = await checkInstance({ auth, instance: "inst-a", e2eKey: chutes.state.instances.get("inst-a")!.e2eKey, fetch, quote, now });
-  return { chutes, checked, options: { auth, chute: CHUTE, checked, body: ASKED, fetch, now } };
+  const checked = await examine({ auth, instance: "inst-a", e2eKey: chutes.state.instances.get("inst-a")!.e2eKey, fetch }, { quote, now });
+  const options: CallOptions = { auth, chute: CHUTE, checked, body: ASKED, fetch };
+  return { chutes, checked, options, calls: (changed: Partial<CallOptions> = {}) => send({ ...options, ...changed }, now) };
 }
 
 describe("a model's chute", () => {
@@ -63,50 +65,63 @@ describe("a listing", () => {
 
 describe("a call", () => {
   it("seals the request to the checked instance's key, sends it over the encrypted route and opens the answer", async () => {
-    const { chutes, options } = await ready();
-    expect((await call(options)).toString("utf8")).toBe(ANSWER);
+    const { chutes, calls } = await ready();
+    expect((await calls()).toString("utf8")).toBe(ANSWER);
     expect(chutes.state.invoked).toHaveLength(1);
     expect(chutes.state.invoked[0]!.headers).toMatchObject({ authorization: "Bearer cpk-test", "x-chute-id": CHUTE, "x-instance-id": "inst-a", "x-e2e-stream": "false", "x-e2e-path": "/v1/chat/completions", "content-type": "application/octet-stream" });
   });
 
   it("takes a nonce from the listing it is given and spends it, and asks for a new listing when that one has lapsed", async () => {
-    const { chutes, options } = await ready();
+    const { chutes, calls } = await ready();
     const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
     const nonces = [...listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces];
-    await call({ ...options, listing });
-    await call({ ...options, listing });
+    await calls({ listing });
+    await calls({ listing });
     expect(chutes.state.invoked.map(({ nonce }) => nonce)).toEqual(nonces.slice(0, 2));
     expect(chutes.state.listings).toBe(1);
     chutes.state.clock += 50_000;
-    await call({ ...options, listing });
+    await calls({ listing });
     expect(chutes.state.listings).toBe(2);
   });
 
   it("refuses an instance listed under a key other than the one checked, and sends it nothing", async () => {
-    const { chutes, options } = await ready();
+    const { chutes, calls } = await ready();
     chutes.state.listedKeys.set("inst-a", instance("inst-a").e2eKey);
-    await expect(call(options)).rejects.toThrow("Chutes lists instance inst-a under a key other than the one checked: check it again");
+    await expect(calls()).rejects.toThrow("Chutes lists instance inst-a under a key other than the one checked: check it again");
+    expect(chutes.state.invoked).toEqual([]);
+  });
+
+  it("takes only an object checkInstance returned, so neither a copy with another key nor a hand-made check is sent", async () => {
+    const { chutes, checked, calls } = await ready();
+    const relisted = instance("inst-a").e2eKey;
+    chutes.state.listedKeys.set("inst-a", relisted);
+    expect(Object.isFrozen(checked)).toBe(true);
+    expect(() => ((checked as { e2eKey: string }).e2eKey = relisted)).toThrow(TypeError);
+    const made = { instance: "inst-a", e2eKey: relisted, passed: true, at: chutes.state.clock, checks: [], record: checked.record } as Checked;
+    for (const forged of [{ ...checked, e2eKey: relisted }, made, JSON.parse(JSON.stringify(checked)) as Checked]) await expect(calls({ checked: forged })).rejects.toThrow(new TypeError("checked is not a result of checkInstance: pass the object it returned"));
     expect(chutes.state.invoked).toEqual([]);
   });
 
   it("calls no instance that failed its checks or was checked more than an hour ago, and no streamed answer", async () => {
-    const { chutes, checked, options } = await ready();
-    await expect(call({ ...options, checked: { ...checked, passed: false } })).rejects.toThrow("instance inst-a did not pass its checks");
-    await expect(call({ ...options, body: { ...ASKED, stream: true } })).rejects.toThrow(TypeError);
+    const failed = await ready(["inst-a"], { quote: (quote) => (quote.debug = true) });
+    await expect(failed.calls()).rejects.toThrow("instance inst-a did not pass its checks");
+    const { chutes, calls } = await ready();
+    await expect(calls({ body: { ...ASKED, stream: true } })).rejects.toThrow(TypeError);
     chutes.state.clock += 3_600_001;
-    await expect(call(options)).rejects.toThrow("instance inst-a was checked more than an hour ago: check it again");
-    expect(chutes.state.listings + chutes.state.invoked.length).toBe(0);
+    await expect(calls()).rejects.toThrow("instance inst-a was checked more than an hour ago: check it again");
+    await expect(call({ ...failed.options })).rejects.toThrow("instance inst-a did not pass its checks");
+    expect(chutes.state.listings + chutes.state.invoked.length + failed.chutes.state.invoked.length).toBe(0);
   });
 
   it("says why when Chutes no longer lists the instance, refuses the call or has no balance", async () => {
-    const { chutes, options } = await ready();
+    const { chutes, calls } = await ready();
     chutes.state.instances.delete("inst-a");
-    await expect(call(options)).rejects.toThrow(`Chutes does not list instance inst-a for chute ${CHUTE} now`);
+    await expect(calls()).rejects.toThrow(`Chutes does not list instance inst-a for chute ${CHUTE} now`);
     const second = await ready();
     second.chutes.state.answers.set("inst-a", refusal(429, "Too many requests"));
-    await expect(call(second.options)).rejects.toThrow("instance inst-a answered 429: Too many requests");
+    await expect(second.calls()).rejects.toThrow("instance inst-a answered 429: Too many requests");
     second.chutes.state.broke = true;
-    await expect(call(second.options)).rejects.toThrow("Chutes refuses for lack of balance");
+    await expect(second.calls()).rejects.toThrow("Chutes refuses for lack of balance");
   });
 
   it("does not hand back an answer that does not open under the reply key", async () => {
@@ -120,25 +135,24 @@ describe("a call", () => {
       }],
     ];
     for (const [name, answer] of answers) {
-      const { chutes, options } = await ready();
+      const { chutes, calls } = await ready();
       chutes.state.answers.set("inst-a", answer);
-      await expect(call(options), name).rejects.toThrow(/^the answer from instance inst-a did not open: /);
+      await expect(calls(), name).rejects.toThrow(/^the answer from instance inst-a did not open: /);
     }
   });
 });
 
 describe("a Gamma hotkey in place of the key", () => {
   it("signs the evidence request, the listing and the call for Chutes' service hotkey, each with a nonce of its own, and sends no key", async () => {
-    const seed = randomBytes(32);
-    const key = hotkey(seed);
+    const key = hotkey(randomBytes(32));
     const chutes = world(["inst-a"]);
     // A signature's nonce is the time it was made, which Chutes holds against its own clock.
     chutes.state.clock = Date.now();
     chutes.state.hotkeys.add(key.address);
     const auth = { hotkey: key };
     const { fetch, quote, now } = chutes;
-    const checked = await checkInstance({ auth, instance: "inst-a", e2eKey: chutes.state.instances.get("inst-a")!.e2eKey, fetch, quote, now });
-    expect((await call({ auth, chute: CHUTE, checked, body: ASKED, fetch, now })).toString("utf8")).toBe(ANSWER);
+    const checked = await examine({ auth, instance: "inst-a", e2eKey: chutes.state.instances.get("inst-a")!.e2eKey, fetch }, { quote, now });
+    expect((await send({ auth, chute: CHUTE, checked, body: ASKED, fetch }, now)).toString("utf8")).toBe(ANSWER);
     expect(chutes.state.unauthorized).toEqual([]);
     expect(chutes.state.signed).toHaveLength(3);
     expect(new Set(chutes.state.signed).size).toBe(3);

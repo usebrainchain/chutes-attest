@@ -62,17 +62,19 @@ export interface EvidenceRecord {
   fetchedAt: string;
 }
 
-/** An instance put through every check. Only one with `passed` true is called. */
+/**
+ * An instance put through every check, as `checkInstance` returns it, frozen. `call` takes only an object
+ * `checkInstance` returned, and reads what was checked from its own record of it, so a copy or an edited one is refused.
+ */
 export interface Checked {
-  instance: string;
+  readonly instance: string;
   /** The key the instance was checked under: the one its answers are sealed to. */
-  e2eKey: string;
-  passed: boolean;
-  /** The checks made, in order. Those after a failed one are not made. */
-  checks: Check[];
-  record: EvidenceRecord;
+  readonly e2eKey: string;
+  readonly passed: boolean;
+  readonly checks: readonly Check[];
+  readonly record: EvidenceRecord;
   /** When the evidence was asked for, in milliseconds. */
-  at: number;
+  readonly at: number;
 }
 
 export interface CheckOptions {
@@ -84,13 +86,22 @@ export interface CheckOptions {
   measurements?: Measurement[];
   /** Intel's collateral for the quote. Fetched from Intel's service, or Phala's cache of it, when left out. */
   collateral?: Collateral;
-  /** The nonce the evidence is asked for with: 32 random bytes in hex unless it is given. Tests pin it to replay evidence. */
-  nonce?: string;
-  /** Verifies the quote to Intel's root. Tests pass a stand-in. */
-  quote?: (quote: Buffer) => Promise<Quote | string>;
+  /** Carries the requests to Chutes and NVIDIA. Intel's collateral is fetched with the global fetch. */
   fetch?: typeof fetch;
+}
+
+/** What the tests put in place of the parts that make a check fresh: a pinned nonce, a stand-in for Intel's verification, a clock. */
+export interface Seams {
+  nonce?: string;
+  quote?: (quote: Buffer) => Promise<Quote | string>;
   now?: () => number;
 }
+
+// What each result of `checkInstance` was checked on, so `call` relies on nothing a caller can change.
+const issued = new WeakMap<object, { instance: string; e2eKey: string; passed: boolean; at: number }>();
+
+/** What `checkInstance` checked when it returned `checked`, or undefined for any object it did not return. */
+export const checkOf = (checked: unknown): { instance: string; e2eKey: string; passed: boolean; at: number } | undefined => (typeof checked === "object" && checked !== null ? issued.get(checked) : undefined);
 
 const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").update(data).digest();
 
@@ -192,7 +203,12 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
  * An instance's evidence, fetched with a fresh nonce, put through all seven checks. Throws when a check could not be
  * made (Chutes, Intel or NVIDIA did not answer), which says nothing about the instance.
  */
-export async function checkInstance({ auth, instance, e2eKey, measurements, collateral, nonce = randomBytes(32).toString("hex"), fetch: get = fetch, now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now: now() }) }: CheckOptions): Promise<Checked> {
+export function checkInstance({ auth, instance, e2eKey, measurements, collateral, fetch }: CheckOptions): Promise<Checked> {
+  return examine({ auth, instance, e2eKey, measurements, collateral, fetch });
+}
+
+/** `checkInstance` with the seams the tests set. */
+export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now: now() }) }: Seams = {}): Promise<Checked> {
   if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
   if (!isKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");
@@ -209,7 +225,9 @@ export async function checkInstance({ auth, instance, e2eKey, measurements, coll
     const passed = checks.length === 7 && checks.every((check) => check.passed);
     const { quote: sent, gpu_evidence: gpuEvidence, certificate, signature, attested_body: attestedBody } = evidence;
     const record: EvidenceRecord = { instance, nonce, e2eKey, quote: sent, gpuEvidence, certificate, signature, attestedBody, ...more, verdict: { verified: passed, checks }, fetchedAt: new Date(at).toISOString() };
-    return { instance, e2eKey, passed, checks, record, at };
+    const checked: Checked = Object.freeze({ instance, e2eKey, passed, checks: Object.freeze(checks), record, at });
+    issued.set(checked, { instance, e2eKey, passed, at });
+    return checked;
   };
   const report = await verified(Buffer.from(evidence.quote, "base64"));
   if (typeof report === "string") return done([{ id: "quote", passed: false, detail: report }]);

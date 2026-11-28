@@ -4,13 +4,13 @@ import { readFileSync } from "node:fs";
 import type { Collateral } from "@phala/dcap-qvl";
 import { describe, expect, it } from "vitest";
 
-import { checkInstance, CHUTES_API, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
+import { checkInstance, CHUTES_API, examine, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
 import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
 
 const KEY = { key: "cpk-test" };
 const fixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as T;
 const ALL = [["quote", true], ["tcb", true], ["debug", true], ["measurements", true], ["binding", true], ["sender", true], ["gpu", true]];
-const outcome = (checks: Check[]) => checks.map(({ id, passed }) => [id, passed]);
+const outcome = (checks: readonly Check[]) => checks.map(({ id, passed }) => [id, passed]);
 
 describe("a quote against Intel's root", () => {
   const kept = fixture<{ at: number; nonce: string; e2eKey: string; quote: string; mrtd: string; rtmrs: string[]; collateral: Collateral }>("quote.json");
@@ -55,7 +55,7 @@ describe("evidence Chutes served, replayed", () => {
       if (!reply) throw new Error(`no stand-in for ${input}`);
       return Response.json(reply());
     }) as typeof fetch;
-    const checked = await checkInstance({ auth: KEY, instance: kept.instance, e2eKey: kept.e2eKey, nonce: kept.nonce, measurements: kept.measurements, collateral: kept.collateral, fetch: get, now: () => kept.at });
+    const checked = await examine({ auth: KEY, instance: kept.instance, e2eKey: kept.e2eKey, measurements: kept.measurements, collateral: kept.collateral, fetch: get }, { nonce: kept.nonce, now: () => kept.at });
     return { checked, judged };
   }
 
@@ -104,7 +104,7 @@ describe("an instance's checks", () => {
   const run = async (ids: string[], bend: Bend = {}, e2eKey?: string) => {
     const chutes = world(ids, bend);
     const listed = chutes.state.instances.get(ids[0]!)!;
-    const checked = await checkInstance({ auth: KEY, instance: listed.id, e2eKey: e2eKey ?? listed.e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    const checked = await examine({ auth: KEY, instance: listed.id, e2eKey: e2eKey ?? listed.e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
     return { chutes, checked };
   };
 
@@ -177,7 +177,7 @@ describe("an instance's checks", () => {
   it("throw when a check cannot be made, and let go of a reply they do not read", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
-    const asked = (id = "inst-a") => checkInstance({ auth: KEY, instance: id, e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    const asked = (id = "inst-a") => examine({ auth: KEY, instance: id, e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
     chutes.state.down.measurements = true;
     await expect(asked()).rejects.toThrow("Chutes' measurements answered 503");
     expect(chutes.state.cancelled).toBe(1);
@@ -187,18 +187,32 @@ describe("an instance's checks", () => {
     await expect(asked("inst-gone")).rejects.toThrow("instance inst-gone's evidence answered 404: Instance not found");
   });
 
+  it("are the public ones only: a nonce, a stand-in for Intel or a clock passed to checkInstance is not used", async () => {
+    const chutes = world(["inst-a"]);
+    const { e2eKey } = chutes.state.instances.get("inst-a")!;
+    const kept = JSON.parse(readFileSync(new URL("./fixtures/quote.json", import.meta.url), "utf8")) as { collateral: Collateral };
+    const seams = { nonce: "11".repeat(32), quote: chutes.quote, now: chutes.now };
+    const checked = await checkInstance({ auth: KEY, instance: "inst-a", e2eKey, collateral: kept.collateral, fetch: chutes.fetch, ...seams } as Parameters<typeof checkInstance>[0]);
+    expect(chutes.state.evidence[0]!.nonce).not.toBe(seams.nonce);
+    expect(checked.passed).toBe(false);
+    expect(checked.checks.map(({ id }) => id)).toEqual(["quote"]);
+    expect(checked.at).toBeGreaterThan(NOON + 86_400_000);
+  });
+
   it("take no instance id, key or nonce that is not one Chutes issues", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
-    const options = { auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now };
-    for (const change of [{ instance: "../users/me" }, { instance: "inst a" }, { e2eKey: Buffer.alloc(1184, 0xff).toString("base64") }, { nonce: "00" }, { nonce: "AB".repeat(32) }]) await expect(checkInstance({ ...options, ...change }), JSON.stringify(change).slice(0, 40)).rejects.toThrow(TypeError);
+    const options = { auth: KEY, instance: "inst-a", e2eKey, fetch: chutes.fetch };
+    const seams = { quote: chutes.quote, now: chutes.now };
+    for (const change of [{ instance: "../users/me" }, { instance: "inst a" }, { e2eKey: Buffer.alloc(1184, 0xff).toString("base64") }]) await expect(examine({ ...options, ...change }, seams), JSON.stringify(change).slice(0, 40)).rejects.toThrow(TypeError);
+    for (const nonce of ["00", "AB".repeat(32)]) await expect(examine(options, { ...seams, nonce })).rejects.toThrow(TypeError);
     expect(chutes.state.evidence).toEqual([]);
   });
 
   it("refuse an API key that would put a line break in a header, without repeating it", async () => {
     const chutes = world(["inst-a"]);
     const { e2eKey } = chutes.state.instances.get("inst-a")!;
-    const refused = checkInstance({ auth: { key: "cpk-secret\n" }, instance: "inst-a", e2eKey, fetch: chutes.fetch, quote: chutes.quote, now: chutes.now });
+    const refused = examine({ auth: { key: "cpk-secret\n" }, instance: "inst-a", e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now });
     await expect(refused).rejects.toThrow(new TypeError("The API key must be one token of printable ASCII characters, with no space or line break."));
     expect(chutes.state.evidence).toEqual([]);
   });
