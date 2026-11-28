@@ -1,4 +1,4 @@
-import { sign, X509Certificate } from "node:crypto";
+import { generateKeyPairSync, sign, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import type { Collateral } from "@phala/dcap-qvl";
@@ -8,6 +8,8 @@ import { checkInstance, CHUTES_API, examine, NVIDIA, verifyQuote, type Check, ty
 import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
 
 const KEY = { key: "cpk-test" };
+const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const p256 = generateKeyPairSync("ec", { namedCurve: "P-256" });
 const fixture = <T>(name: string): T => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8")) as T;
 const ALL = [["quote", true], ["tcb", true], ["debug", true], ["measurements", true], ["binding", true], ["sender", true], ["gpu", true]];
 const outcome = (checks: readonly Check[]) => checks.map(({ id, passed }) => [id, passed]);
@@ -147,6 +149,9 @@ describe("an instance's checks", () => {
     ["whose GPU result NVIDIA signed for another nonce", { nvidia: (claims) => (claims.eat_nonce = "11".repeat(32)) }, /^gpu: NVIDIA's token is for another nonce$/],
     ["whose GPU result is signed by a key NVIDIA does not publish", { nvidiaKey: forger.privateKey }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result names an algorithm other than ES384", { alg: "none" }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
+    ["whose GPU result is signed by an RSA key in NVIDIA's key set", { nvidiaKey: rsa.privateKey, keySet: { kid: "rsa-1", keys: [{ ...rsa.publicKey.export({ format: "jwk" }), kid: "rsa-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
+    ["whose GPU result is signed by a P-256 key in NVIDIA's key set", { nvidiaKey: p256.privateKey, keySet: { kid: "p256-1", keys: [{ ...p256.publicKey.export({ format: "jwk" }), kid: "p256-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
+    ["whose GPU result names a key NVIDIA's set holds in a form no key has", { keySet: { kid: "broken-1", keys: [{ kty: "EC", crv: "P-384", x: "AA", y: "AA", kid: "broken-1" }] } }, /^gpu: NVIDIA's token is not signed by a key NVIDIA publishes$/],
     ["whose GPU result was issued by another than NVIDIA's attestation service", { nvidia: (claims) => (claims.iss = "https://nras.attestation.example.com") }, /^gpu: NVIDIA's token is not a current one/],
     ["whose GPU result has lapsed", { nvidia: (claims) => (claims.exp = NOON / 1000 - 1) }, /^gpu: NVIDIA's token is not a current one/],
     ["with a GPU NVIDIA's result leaves out", { nvidia: (_claims, devices) => void devices.pop() }, /^gpu: NVIDIA judged 1 of 2 GPUs$/],

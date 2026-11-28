@@ -178,7 +178,15 @@ async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: num
     return refused("NVIDIA's reply holds no token");
   }
   const jwk = overall.head.alg === "ES384" ? await nvidiaKey(get, overall.head.kid) : undefined;
-  if (!jwk || !verifySignature("sha384", overall.signed, { key: createPublicKey({ key: jwk, format: "jwk" }), dsaEncoding: "ieee-p1363" }, overall.signature)) return refused("NVIDIA's token is not signed by a key NVIDIA publishes");
+  // ES384 is ECDSA on P-384, so a key of any other type or curve is not used, whatever the key set holds.
+  const signedByNvidia = (): boolean => {
+    try {
+      return jwk?.kty === "EC" && jwk.crv === "P-384" && verifySignature("sha384", overall.signed, { key: createPublicKey({ key: jwk, format: "jwk" }), dsaEncoding: "ieee-p1363" }, overall.signature);
+    } catch {
+      return false;
+    }
+  };
+  if (!signedByNvidia()) return refused("NVIDIA's token is not signed by a key NVIDIA publishes");
   const { iss, exp, eat_nonce: answered, submods } = overall.claims;
   if (iss !== NVIDIA || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token is not a current one of its attestation service");
   if (overall.claims["x-nvidia-overall-att-result"] !== true) return refused("NVIDIA did not pass the evidence");

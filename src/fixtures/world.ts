@@ -43,10 +43,10 @@ export function certificate(keys: { publicKey: KeyObject; privateKey: KeyObject 
   return der(0x30, tbs, algorithm, der(0x03, Buffer.from([0]), sign("sha256", tbs, keys.privateKey))).toString("base64");
 }
 
-function token(claims: object, key = nvidia.privateKey, alg = "ES384"): string {
+function token(claims: object, key = nvidia.privateKey, alg = "ES384", kid = KID): string {
   const part = (value: object): string => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const signed = `${part({ alg, kid: KID })}.${part(claims)}`;
-  return `${signed}.${sign("sha384", Buffer.from(signed), { key, dsaEncoding: "ieee-p1363" }).toString("base64url")}`;
+  const signed = `${part({ alg, kid })}.${part(claims)}`;
+  return `${signed}.${sign("sha384", Buffer.from(signed), key.asymmetricKeyType === "ec" ? { key, dsaEncoding: "ieee-p1363" } : key).toString("base64url")}`;
 }
 
 /** The instance's side of the encrypted route: ML-KEM ciphertext, 12-byte IV, ciphertext, 16-byte tag. */
@@ -92,6 +92,8 @@ export interface Bend {
   nvidiaKey?: KeyObject;
   /** The algorithm NVIDIA's token names. */
   alg?: string;
+  /** NVIDIA's key set and the key id its token names, where they are not NVIDIA's P-384 key. */
+  keySet?: { kid: string; keys: object[] };
   /** Changes the digests NVIDIA's token holds of each GPU's result before it is signed. */
   digests?: (submods: Record<string, [string, [string, string]]>) => void;
   /** Changes NVIDIA's reply after it is signed. */
@@ -166,7 +168,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
     const submods = Object.fromEntries(Object.entries(results).map(([name, result]): [string, [string, [string, string]]] => [name, ["DIGEST", ["SHA-256", sha256(result).toString("hex")]]]));
     state.bend.digests?.(submods);
     claims.submods = submods;
-    const overall = token(claims, state.bend.nvidiaKey, state.bend.alg);
+    const overall = token(claims, state.bend.nvidiaKey, state.bend.alg, state.bend.keySet?.kid);
     state.bend.tokens?.(results);
     return [["JWT", overall], results];
   };
@@ -205,7 +207,7 @@ export function world(ids = ["inst-a"], bend: Bend = {}) {
   const fetch = (async (input: string, init: RequestInit = {}) => {
     const headers = (init.headers ?? {}) as Record<string, string>;
     if (input === CHUTES_MODELS) return Response.json({ object: "list", data: [{ id: MODEL, chute_id: CHUTE, confidential_compute: true }, { id: "lab/plain", chute_id: "chute-plain", confidential_compute: false }] });
-    if (input === `${NVIDIA}/.well-known/jwks.json`) return Response.json({ keys: [{ ...nvidia.publicKey.export({ format: "jwk" }), kid: KID }] });
+    if (input === `${NVIDIA}/.well-known/jwks.json`) return Response.json({ keys: state.bend.keySet?.keys ?? [{ ...nvidia.publicKey.export({ format: "jwk" }), kid: KID }] });
     if (input === `${NVIDIA}/v3/attest/gpu`) return Response.json(state.bend.nvidiaReply ?? judged(JSON.parse(init.body as string) as never));
     if (input === `${CHUTES_API}/servers/tdx/measurements`) return state.down.measurements ? unread() : Response.json([OLDER, MEASUREMENT]);
     const method = init.method ?? "GET";
