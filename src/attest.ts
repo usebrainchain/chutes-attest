@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, Quote as DcapQuote, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
-import { authorize, checkAuth, type Auth } from "./auth.js";
+import { authorize, checkAuth, recheck, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal, said } from "./http.js";
 import { isE2eKey } from "./seal.js";
 
@@ -258,7 +258,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   const url = `${CHUTES_API}/instances/${instance}/evidence?nonce=${nonce}`;
   const asked = { service: "Chutes", resource: `the evidence of instance ${instance}` };
   const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) }, asked);
-  if (!response.ok) throw new Error(await refusal(response, asked));
+  if (!response.ok) throw new Error(await refusal(response, asked, response.status === 401 ? recheck(auth) : undefined));
   const evidence = await json<Record<string, unknown>>(response, asked);
   const { quote: sent } = evidence;
   if (typeof sent !== "string") throw new Error(`Chutes sent the evidence of instance ${instance} without a quote.`);

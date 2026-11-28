@@ -287,6 +287,17 @@ describe("an auth that is neither form", () => {
   });
 });
 
+describe("a 401 from Chutes", () => {
+  it("says to check the API key, on the listing, the evidence and the call", async () => {
+    const { chutes, checked, calls } = await ready();
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    chutes.state.key = "cpk-revoked";
+    await expect(listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(new Error("Chutes answered 401 for the instance listing: Invalid API key. Check the API key."));
+    await expect(examine({ auth: KEY, instance: "inst-a", e2eKey: checked.e2eKey, fetch: chutes.fetch }, { quote: chutes.quote, now: chutes.now })).rejects.toThrow(new Error("Chutes answered 401 for the evidence of instance inst-a: Invalid API key. Check the API key."));
+    await expect(calls({ listing })).rejects.toThrow(new Error("Chutes answered 401 for the call to instance inst-a: Invalid API key. Check the API key."));
+  });
+});
+
 describe("an auth with both a key and a hotkey", () => {
   it("is refused as ambiguous before any request, without repeating either", async () => {
     const { chutes, checked, options } = await ready();
@@ -326,7 +337,7 @@ describe("a Gamma hotkey in place of the key", () => {
     chutes.state.clock = Date.now();
     chutes.state.hotkeys.add(key.address);
     const auth = { hotkey: key, receiver: hotkey(randomBytes(32)).address };
-    await expect(listInstances({ auth, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow("Chutes answered 401 for the instance listing: btauth/1 receiver must be a Chutes gamma service hotkey.");
+    await expect(listInstances({ auth, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow(new Error("Chutes answered 401 for the instance listing: btauth/1 receiver must be a Chutes gamma service hotkey. Check that this machine's clock is right and that the receiver is Chutes' service hotkey."));
     await expect(listInstances({ auth: { hotkey: key, receiver: "not ss58" }, chute: CHUTE, fetch: chutes.fetch })).rejects.toThrow(TypeError);
     chutes.state.broke = true;
     await expect(listInstances({ auth: { hotkey: key }, chute: CHUTE, fetch: chutes.fetch, now: chutes.now })).rejects.toThrow("Chutes answered 402 for the instance listing: the account has no balance. Spend gamma at Chutes' service hotkey from this hotkey.");

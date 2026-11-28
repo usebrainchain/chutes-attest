@@ -30,6 +30,9 @@ export function checkAuth(auth: unknown): asserts auth is Auth {
   if (typeof hotkey !== "object" || hotkey === null || typeof hotkey.address !== "string" || typeof hotkey.sign !== "function") throw new TypeError(forms);
 }
 
+/** What to check when Chutes answers 401: the key, or for a hotkey, the clock its nonces come from and the receiver it signs for. */
+export const recheck = (auth: Auth): string => ("key" in auth ? "Check the API key." : "Check that this machine's clock is right and that the receiver is Chutes' service hotkey.");
+
 /** The headers that authorize one request: the key, or a btauth/1 signature over this method, target and body, made anew for every attempt. */
 export function authorize(auth: Auth, method: string, url: string, body: Uint8Array = new Uint8Array()): Record<string, string> {
   checkAuth(auth);

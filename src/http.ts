@@ -55,14 +55,14 @@ export async function read<T>(get: typeof fetch, url: string, init: RequestInit,
   return json<T>(response, asked);
 }
 
-/** What Chutes says of a request it refused, as a sentence: a stale signature, a spent nonce and a wrong key all come as one status. */
-export async function refusal(response: Response, asked: Asked): Promise<string> {
-  return refusalOf(response.status, await response.text().catch(() => ""), asked);
+/** What Chutes says of a request it refused, as a sentence, and `next`, what to do: a stale signature, a spent nonce and a wrong key all come as one status. */
+export async function refusal(response: Response, asked: Asked, next?: string): Promise<string> {
+  return refusalOf(response.status, await response.text().catch(() => ""), asked, next);
 }
 
 /** A refusal's status and body as the sentence `refusal` gives. */
-export function refusalOf(status: number, text: string, { service, resource }: Asked): string {
-  return `${service} answered ${status} for ${resource}${said(text)}.`;
+export function refusalOf(status: number, text: string, { service, resource }: Asked, next?: string): string {
+  return `${service} answered ${status} for ${resource}${said(text)}.${next ? ` ${next}` : ""}`;
 }
 
 /** What a refusal's body says, as ": " and at most 160 characters, or nothing when it says nothing. */

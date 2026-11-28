@@ -2,7 +2,7 @@
 // answered; this one does, since only the instance holding the key a request is sealed to can open it, and only the
 // holder of the one-time key inside the request can open the answer.
 import { CHUTES_API, checkOf, type Checked } from "./attest.js";
-import { authorize, checkAuth, type Auth } from "./auth.js";
+import { authorize, checkAuth, recheck, type Auth } from "./auth.js";
 import { ask, clause, ID, json, read, reason, refusal, refusalOf, type Asked } from "./http.js";
 import { isE2eKey, open, seal } from "./seal.js";
 
@@ -71,7 +71,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
     await response.body?.cancel().catch(() => undefined);
     throw unfunded(auth, asked);
   }
-  if (!response.ok) throw new Error(await refusal(response, asked));
+  if (!response.ok) throw new Error(await refusal(response, asked, response.status === 401 ? recheck(auth) : undefined));
   const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = await json<{ instances?: unknown; nonce_expires_in?: unknown; nonce_expires_at?: unknown }>(response, asked);
   // Chutes says how long the nonces last and, by its own clock, when they expire: they are used until the earlier.
   const until = Math.min(sent + Math.min(typeof lasts === "number" ? lasts : NONCE_LIFE_S, NONCE_LIFE_S) * 1000, typeof lapses === "number" ? lapses * 1000 : Infinity) - NONCE_MARGIN_MS;
@@ -93,7 +93,7 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
  * the instance and forwards the instance's refusal still sealed for that channel, so no reply key opens it; the message
  * says so and leaves the ciphertext out. Chutes' own refusals are plain text.
  */
-async function refused(response: Response, instance: string): Promise<string> {
+async function refused(response: Response, instance: string, auth: Auth): Promise<string> {
   const text = await response.text().catch(() => "");
   let detail: unknown;
   try {
@@ -102,7 +102,7 @@ async function refused(response: Response, instance: string): Promise<string> {
     // Not JSON: a proxy's page, which refusalOf shortens.
   }
   if (typeof detail === "string" && /^[A-Za-z0-9+/=_-]{64,}$/.test(detail)) return `Instance ${instance} refused the request (${response.status}) with a reason encrypted for Chutes, which cannot be read here. Check the request body.`;
-  return refusalOf(response.status, text, { service: "Chutes", resource: `the call to instance ${instance}` });
+  return refusalOf(response.status, text, { service: "Chutes", resource: `the call to instance ${instance}` }, response.status === 401 ? recheck(auth) : undefined);
 }
 
 export interface CallOptions {
@@ -185,7 +185,7 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
     await response.body?.cancel().catch(() => undefined);
     throw unfunded(auth, { service: "Chutes", resource: `the call to instance ${instance}` });
   }
-  if (!response.ok) throw new Error(await refused(response, instance));
+  if (!response.ok) throw new Error(await refused(response, instance, auth));
   let blob: Buffer;
   try {
     blob = Buffer.from(await response.arrayBuffer());
