@@ -286,6 +286,22 @@ describe("an auth that is neither form", () => {
   });
 });
 
+describe("an auth with both a key and a hotkey", () => {
+  it("is refused as ambiguous before any request, without repeating either", async () => {
+    const { chutes, checked, options } = await ready();
+    const key = "cpk_FAKE.not.real.key.123";
+    const auth = { key, hotkey: hotkey(randomBytes(32)) } as unknown as Auth;
+    const both = new TypeError("The auth option holds both a key and a hotkey: pass one of them.");
+    const before = chutes.state.listings;
+    for (const refused of [listInstances({ auth, chute: CHUTE, fetch: chutes.fetch }), examine({ auth, instance: "inst-a", e2eKey: checked.e2eKey, fetch: chutes.fetch }), send({ ...options, auth }, chutes.now)]) {
+      const thrown = (await refused.catch((error: unknown) => error)) as Error;
+      expect(thrown).toEqual(both);
+      expect(thrown.message).not.toContain(key);
+    }
+    expect([chutes.state.listings, chutes.state.invoked.length]).toEqual([before, 0]);
+  });
+});
+
 describe("a Gamma hotkey in place of the key", () => {
   it("signs the evidence request, the listing and the call for Chutes' service hotkey, each with a fresh nonce, and sends no key", async () => {
     const key = hotkey(randomBytes(32));

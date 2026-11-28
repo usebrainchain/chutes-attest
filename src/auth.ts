@@ -19,6 +19,7 @@ const stamp = nonces();
 export function checkAuth(auth: unknown): asserts auth is Auth {
   const forms = 'The auth option is neither form: pass { key: "<the API key>" }, or { hotkey } with a hotkey made by hotkey(seed).';
   if (typeof auth !== "object" || auth === null) throw new TypeError(forms);
+  if ("key" in auth && "hotkey" in auth) throw new TypeError("The auth option holds both a key and a hotkey: pass one of them.");
   if ("key" in auth) {
     // A key read from an unset variable would otherwise go out as "Bearer undefined".
     if (typeof auth.key !== "string") throw new TypeError("The API key in auth.key is not a string: check that the variable holding it is set.");
