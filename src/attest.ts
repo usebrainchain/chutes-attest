@@ -1,0 +1,241 @@
+// The checks an instance's evidence has to pass before a request is sealed to its key: its TDX quote verifies to
+// Intel's root on an up-to-date platform with debug off, booted software Chutes publishes measurements for, report data
+// that binds the caller's nonce and the instance's key, evidence signed by the key the quote covers, and NVIDIA's signed verdict
+// on every GPU.
+import { createHash, createPublicKey, randomBytes, verify as verifySignature, X509Certificate, type JsonWebKey } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+
+import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
+
+import { authorize, type Auth } from "./auth.js";
+import { ID, read, reason, refusal } from "./http.js";
+import { isKey } from "./seal.js";
+
+export const CHUTES_API = "https://api.chutes.ai";
+export const NVIDIA = "https://nras.attestation.nvidia.com";
+// Evidence has taken from 3 to 31 seconds to arrive.
+const EVIDENCE_MS = 60_000;
+const READ_MS = 30_000;
+
+export interface Check {
+  id: "quote" | "tcb" | "debug" | "measurements" | "binding" | "sender" | "gpu";
+  passed: boolean;
+  detail: string;
+}
+
+/** A TDX quote verified to Intel's root, as the fields the checks read. */
+export interface Quote {
+  status: string;
+  advisories: string[];
+  debug: boolean;
+  mrtd: string;
+  rtmrs: string[];
+  reportData: Buffer;
+}
+
+/** One entry of the measurements Chutes publishes at `https://api.chutes.ai/servers/tdx/measurements`. */
+export interface Measurement {
+  version?: unknown;
+  name?: unknown;
+  mrtd?: unknown;
+  rtmr0?: unknown;
+  rtmr1?: unknown;
+  rtmr2?: unknown;
+  rtmr3?: unknown;
+}
+
+/** What an instance was checked on, as Chutes and NVIDIA sent it, with the verdict. It holds no key or signature of the caller's. */
+export interface EvidenceRecord {
+  instance: string;
+  nonce: string;
+  e2eKey: string;
+  quote: unknown;
+  gpuEvidence: unknown;
+  certificate: unknown;
+  signature: unknown;
+  attestedBody: unknown;
+  /** NVIDIA's reply, when NVIDIA was asked: only about evidence the enclave's key signed. */
+  nvidia?: unknown;
+  measurement?: { name: unknown; version: unknown };
+  tcb?: { status: string; advisories: string[] };
+  verdict: { verified: boolean; checks: Check[] };
+  fetchedAt: string;
+}
+
+/** An instance put through every check. Only one with `passed` true is called. */
+export interface Checked {
+  instance: string;
+  /** The key the instance was checked under: the one its answers are sealed to. */
+  e2eKey: string;
+  passed: boolean;
+  /** The checks made, in order. Those after a failed one are not made. */
+  checks: Check[];
+  record: EvidenceRecord;
+  /** When the evidence was asked for, in milliseconds. */
+  at: number;
+}
+
+export interface CheckOptions {
+  auth: Auth;
+  instance: string;
+  /** The key the listing names the instance with. */
+  e2eKey: string;
+  /** Chutes' published measurements. Fetched when left out. */
+  measurements?: Measurement[];
+  /** Intel's collateral for the quote. Fetched from Intel's service, or Phala's cache of it, when left out. */
+  collateral?: Collateral;
+  /** The nonce the evidence is asked for with: 32 random bytes in hex unless it is given. Tests pin it to replay evidence. */
+  nonce?: string;
+  /** Verifies the quote to Intel's root. Tests pass a stand-in. */
+  quote?: (quote: Buffer) => Promise<Quote | string>;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").update(data).digest();
+
+/**
+ * The quote as verified to Intel's root, or why it does not verify, collateral past its date included. Throws when
+ * Intel's collateral cannot be had, which says nothing about the quote. The collateral is fetched unless it is passed.
+ */
+export async function verifyQuote(quote: Buffer, { collateral, now = Date.now() }: { collateral?: Collateral; now?: number } = {}): Promise<Quote | string> {
+  // Intel signs the collateral whoever serves it, so Phala's cache of it stands in when Intel's own service does not answer.
+  collateral ??= await getCollateralFromPcs(quote).catch(() => getCollateral(PHALA_PCCS_URL, quote));
+  let verified: ReturnType<typeof dcapVerify>;
+  try {
+    verified = dcapVerify(quote, collateral, Math.floor(now / 1000));
+  } catch (error) {
+    return reason(error);
+  }
+  const td = verified.report.asTd10();
+  if (!td) return `the quote is ${verified.report.type}, not a TDX report`;
+  const hex = (bytes: Uint8Array): string => Buffer.from(bytes).toString("hex").toUpperCase();
+  return { status: verified.status, advisories: verified.advisory_ids, debug: (td.tdAttributes[0]! & 1) === 1, mrtd: hex(td.mrTd), rtmrs: [td.rtMr0, td.rtMr1, td.rtMr2, td.rtMr3].map(hex), reportData: Buffer.from(td.reportData) };
+}
+
+function jwt(token: string): { signed: Buffer; head: Record<string, unknown>; claims: Record<string, unknown>; signature: Buffer } {
+  const [head, claims, signature] = token.split(".");
+  const part = (text: string): Record<string, unknown> => JSON.parse(Buffer.from(text, "base64url").toString("utf8")) as Record<string, unknown>;
+  return { signed: Buffer.from(`${head}.${claims}`), head: part(head!), claims: part(claims!), signature: Buffer.from(signature!, "base64url") };
+}
+
+/** Why the evidence was not sent by the key the quote covers, or null when it was: the proxy inside the enclave signs the quote and the GPU evidence it hands out. */
+function unsigned(evidence: Record<string, unknown>, nonce: string, reportData: Buffer): string | null {
+  const { certificate, signature, attested_body: attested } = evidence;
+  if (typeof certificate !== "string" || typeof signature !== "string" || typeof attested !== "string") return "the evidence came without a signature";
+  const key = new X509Certificate(Buffer.from(certificate, "base64")).publicKey;
+  if (!sha256(key.export({ type: "spki", format: "der" })).equals(reportData.subarray(32))) return "the quote does not cover the certificate's key";
+  const body = Buffer.from(attested, "base64");
+  if (!verifySignature("sha256", body, key, Buffer.from(signature, "base64"))) return "the signature is not by the certificate's key";
+  const signed = JSON.parse(body.toString("utf8")) as { nonce?: unknown; evidence?: { quote?: unknown; tdx_quote?: unknown; nvtrust_evidence?: unknown } };
+  // The proxy names the quote `tdx_quote` up to VM version 1.4 and `quote` from 1.5.
+  if (signed.nonce !== nonce || (signed.evidence?.quote ?? signed.evidence?.tdx_quote) !== evidence.quote) return "the signed body is for another nonce or quote";
+  if (typeof signed.evidence?.nvtrust_evidence !== "string" || !isDeepStrictEqual(JSON.parse(signed.evidence.nvtrust_evidence), evidence.gpu_evidence)) return "the signed body carries other GPU evidence";
+  return null;
+}
+
+// NVIDIA renews its signing keys several times a day, so a key id not seen before means the set is read again. The set
+// is kept for the process.
+const nvidiaKeys = new Map<string, JsonWebKey>();
+async function nvidiaKey(get: typeof fetch, kid: unknown): Promise<JsonWebKey | undefined> {
+  if (typeof kid !== "string") return undefined;
+  if (!nvidiaKeys.has(kid)) {
+    const { keys } = await read<{ keys: (JsonWebKey & { kid: string })[] }>(get, `${NVIDIA}/.well-known/jwks.json`, {}, "NVIDIA's key set", READ_MS);
+    nvidiaKeys.clear();
+    for (const jwk of keys) nvidiaKeys.set(jwk.kid, jwk);
+  }
+  return nvidiaKeys.get(kid);
+}
+
+/**
+ * NVIDIA's verdict on the GPU evidence. Its attestation service checks each GPU's report against NVIDIA's reference
+ * values and signs the result for the nonce; what is checked here is that signature, the nonce and every GPU's result.
+ */
+async function gpu(get: typeof fetch, evidence: unknown, nonce: string, now: number): Promise<Check & { tokens?: unknown }> {
+  const refused = (detail: string): Check => ({ id: "gpu", passed: false, detail });
+  const isGpu = (entry: unknown): entry is { certificate: string; evidence: string; arch: string } => {
+    const { certificate, evidence: report, arch } = (entry ?? {}) as Record<string, unknown>;
+    return typeof certificate === "string" && typeof report === "string" && typeof arch === "string";
+  };
+  if (!Array.isArray(evidence) || evidence.length === 0 || !evidence.every(isGpu)) return refused("the evidence names no GPU");
+  const body = JSON.stringify({ nonce, arch: evidence[0]!.arch, evidence_list: evidence.map(({ evidence: report, certificate }) => ({ evidence: report, certificate })), claims_version: "3.0" });
+  const tokens = await read<[[string, string], Record<string, string>]>(get, `${NVIDIA}/v3/attest/gpu`, { method: "POST", headers: { "content-type": "application/json" }, body }, "NVIDIA's attestation service", READ_MS);
+  let overall: ReturnType<typeof jwt>;
+  try {
+    overall = jwt(tokens[0][1]);
+  } catch {
+    return refused("NVIDIA's reply holds no token");
+  }
+  const jwk = overall.head.alg === "ES384" ? await nvidiaKey(get, overall.head.kid) : undefined;
+  if (!jwk || !verifySignature("sha384", overall.signed, { key: createPublicKey({ key: jwk, format: "jwk" }), dsaEncoding: "ieee-p1363" }, overall.signature)) return refused("NVIDIA's token is not signed by a key NVIDIA publishes");
+  const { iss, exp, eat_nonce: answered, submods } = overall.claims;
+  if (iss !== NVIDIA || typeof exp !== "number" || exp * 1000 < now) return refused("NVIDIA's token is not a current one of its attestation service");
+  if (overall.claims["x-nvidia-overall-att-result"] !== true) return refused("NVIDIA did not pass the evidence");
+  if (answered !== nonce) return refused("NVIDIA's token is for another nonce");
+  const names = Object.keys((submods ?? {}) as object);
+  if (names.length !== evidence.length) return refused(`NVIDIA judged ${names.length} of ${evidence.length} GPUs`);
+  try {
+    for (const name of names) {
+      const [kind, [algorithm, digest]] = (submods as Record<string, [string, [string, string]]>)[name]!;
+      const token = tokens[1][name]!;
+      if (kind !== "DIGEST" || algorithm !== "SHA-256" || sha256(token).toString("hex") !== digest) return refused(`${name}'s result is not the one NVIDIA signed`);
+      const { measres, secboot, dbgstat, "x-nvidia-gpu-attestation-report-nonce-match": matched } = jwt(token).claims;
+      if (measres !== "success" || matched !== true || secboot !== true || dbgstat !== "disabled") return refused(`${name} did not pass: measurements ${String(measres)}, nonce ${String(matched)}, secure boot ${String(secboot)}, debug ${String(dbgstat)}`);
+    }
+  } catch {
+    return refused("NVIDIA's reply is not in the form it documents");
+  }
+  return { id: "gpu", passed: true, detail: `NVIDIA passed ${names.length} ${evidence[0]!.arch} GPU${names.length === 1 ? "" : "s"}`, tokens };
+}
+
+/**
+ * An instance's evidence, fetched with a fresh nonce, put through all seven checks. Throws when a check could not be
+ * made (Chutes, Intel or NVIDIA did not answer), which says nothing about the instance.
+ */
+export async function checkInstance({ auth, instance, e2eKey, measurements, collateral, nonce = randomBytes(32).toString("hex"), fetch: get = fetch, now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now: now() }) }: CheckOptions): Promise<Checked> {
+  if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
+  if (!isKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
+  if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");
+  measurements ??= await read<Measurement[]>(get, `${CHUTES_API}/servers/tdx/measurements`, {}, "Chutes' measurements", READ_MS);
+  if (!Array.isArray(measurements)) throw new Error("Chutes' measurements are not a list");
+  const at = now();
+  const url = `${CHUTES_API}/instances/${instance}/evidence?nonce=${nonce}`;
+  const response = await get(url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) });
+  if (!response.ok) throw new Error(`instance ${instance}'s evidence ${await refusal(response)}`);
+  const evidence = (await response.json()) as Record<string, unknown>;
+  if (typeof evidence.quote !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);
+
+  const done = (checks: Check[], more: Partial<EvidenceRecord> = {}): Checked => {
+    const passed = checks.length === 7 && checks.every((check) => check.passed);
+    const { quote: sent, gpu_evidence: gpuEvidence, certificate, signature, attested_body: attestedBody } = evidence;
+    const record: EvidenceRecord = { instance, nonce, e2eKey, quote: sent, gpuEvidence, certificate, signature, attestedBody, ...more, verdict: { verified: passed, checks }, fetchedAt: new Date(at).toISOString() };
+    return { instance, e2eKey, passed, checks, record, at };
+  };
+  const report = await verified(Buffer.from(evidence.quote, "base64"));
+  if (typeof report === "string") return done([{ id: "quote", passed: false, detail: report }]);
+
+  const { status, advisories, mrtd, rtmrs, reportData } = report;
+  const same = (published: unknown, measured: string): boolean => typeof published === "string" && published.toUpperCase() === measured;
+  const measurement = measurements.find((entry) => same(entry.mrtd, mrtd) && rtmrs.every((rtmr, i) => same(entry[`rtmr${i}` as "rtmr0"], rtmr)));
+  // The instance hashes the nonce and its key as the texts they travel as: hex and base64.
+  const bound = sha256(nonce + e2eKey);
+  let sender: string | null;
+  try {
+    sender = unsigned(evidence, nonce, reportData);
+  } catch (error) {
+    sender = reason(error);
+  }
+  const checks: Check[] = [
+    { id: "quote", passed: true, detail: "signed to Intel's root" },
+    { id: "tcb", passed: status === "UpToDate" && advisories.length === 0, detail: `${status}${advisories.length > 0 ? `, advisories ${advisories.join(", ")}` : ""}` },
+    { id: "debug", passed: !report.debug, detail: report.debug ? "the enclave runs in debug mode" : "off" },
+    { id: "measurements", passed: Boolean(measurement), detail: measurement ? `${String(measurement.name)}, version ${String(measurement.version)}` : "MRTD and RTMRs match none of the measurements Chutes publishes" },
+    { id: "binding", passed: reportData.subarray(0, 32).equals(bound), detail: "report data against the hash of the nonce and the instance's key" },
+    { id: "sender", passed: sender === null, detail: sender ?? "signed by the key the quote covers" },
+  ];
+  const more = { tcb: { status, advisories }, ...(measurement ? { measurement: { name: measurement.name, version: measurement.version } } : {}) };
+  // NVIDIA is asked only about evidence the enclave's key signed.
+  if (!checks.every((check) => check.passed)) return done(checks, more);
+  const { tokens, ...verdict } = await gpu(get, evidence.gpu_evidence, bound.toString("hex"), now());
+  return done([...checks, verdict], { ...more, ...(tokens === undefined ? {} : { nvidia: tokens }) });
+}

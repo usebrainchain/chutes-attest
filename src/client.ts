@@ -1,0 +1,118 @@
+// Calls to a checked instance over Chutes' end-to-end encrypted route. Chutes' standard route does not say which machine
+// answered; this one does, since only the instance holding the key a request is sealed to can open it, and only the
+// holder of the one-time key inside the request can open the answer.
+import { CHUTES_API, type Checked } from "./attest.js";
+import { authorize, type Auth } from "./auth.js";
+import { ID, read, refusal } from "./http.js";
+import { isKey, open, seal } from "./seal.js";
+
+export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
+const READ_MS = 30_000;
+const LISTING_MS = 15_000;
+const CALL_MS = 120_000;
+// Chutes' nonces last a minute from their issue. One is spent when the call reaches Chutes, so it is not used in the
+// last seconds of its minute.
+const NONCE_LIFE_S = 60;
+const NONCE_MARGIN_MS = 10_000;
+// An instance is called on a check of the last hour. Chutes moves and restarts instances, and an older check is made again.
+const CHECK_LIFE_MS = 3_600_000;
+
+export interface Listing {
+  /** The instances Chutes listed with a well-formed key, each with the single-use nonces it issued for calls to it. */
+  instances: { instance: string; e2eKey: string; nonces: string[] }[];
+  /** When the nonces stop being used: ten seconds before the earlier of the two times Chutes gives, counted from the asking. */
+  until: number;
+}
+
+export interface ChuteOptions {
+  fetch?: typeof fetch;
+}
+
+/** The chute that serves a model on Chutes' public model list. Throws when Chutes does not list the model or does not serve it from an enclave. */
+export async function chuteOf(model: string, { fetch: get = fetch }: ChuteOptions = {}): Promise<string> {
+  const { data } = await read<{ data?: { id?: unknown; chute_id?: unknown; confidential_compute?: unknown }[] }>(get, CHUTES_MODELS, {}, "Chutes' model list", READ_MS);
+  const entry = Array.isArray(data) ? data.find((listed) => listed?.id === model) : undefined;
+  if (!entry) throw new Error(`Chutes does not list ${model}`);
+  if (entry.confidential_compute !== true) throw new Error(`Chutes does not serve ${model} from an enclave`);
+  if (typeof entry.chute_id !== "string" || !ID.test(entry.chute_id)) throw new Error(`Chutes lists ${model} under no chute id it issues`);
+  return entry.chute_id;
+}
+
+export interface ListOptions {
+  auth: Auth;
+  chute: string;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+/** The instances Chutes says serve the chute, a few picked at random, each with its key and the nonces for calls to it. */
+export async function listInstances({ auth, chute, fetch: get = fetch, now = Date.now }: ListOptions): Promise<Listing> {
+  if (!ID.test(chute)) throw new TypeError(`"${chute}" is not a chute id as Chutes issues them.`);
+  const url = `${CHUTES_API}/e2e/instances/${chute}`;
+  // A nonce's minute runs from when Chutes issued it, which is before the listing arrives.
+  const asked = now();
+  const response = await get(url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(LISTING_MS) });
+  if (response.status === 402) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("Chutes refuses for lack of balance");
+  }
+  if (!response.ok) throw new Error(`the instance listing ${await refusal(response)}`);
+  const { instances, nonce_expires_in: lasts, nonce_expires_at: lapses } = (await response.json()) as { instances?: { instance_id?: unknown; e2e_pubkey?: unknown; nonces?: unknown }[]; nonce_expires_in?: unknown; nonce_expires_at?: unknown };
+  // Chutes says how long the nonces last and, by its own clock, when they lapse: they are used until the earlier.
+  const until = Math.min(asked + Math.min(typeof lasts === "number" ? lasts : NONCE_LIFE_S, NONCE_LIFE_S) * 1000, typeof lapses === "number" ? lapses * 1000 : Infinity) - NONCE_MARGIN_MS;
+  // An instance listed with anything but a well-formed key is passed over, as is a nonce that is not one Chutes issues.
+  const listed = (Array.isArray(instances) ? instances : []).flatMap(({ instance_id: instance, e2e_pubkey: e2eKey, nonces }) =>
+    typeof instance === "string" && ID.test(instance) && isKey(e2eKey) && Array.isArray(nonces) ? [{ instance, e2eKey, nonces: nonces.filter((nonce): nonce is string => typeof nonce === "string" && ID.test(nonce)) }] : [],
+  );
+  return { instances: listed, until };
+}
+
+export interface CallOptions {
+  auth: Auth;
+  chute: string;
+  /** The instance as `checkInstance` found it. One that did not pass, or was checked more than an hour ago, is not called. */
+  checked: Checked;
+  /** The request, as OpenAI's chat completions take it, with the model's id on Chutes. The answer comes whole: `stream` is refused. */
+  body: object;
+  /** A listing to take the nonce from. A new one is asked for when it holds no nonce still good for the instance. Its nonce is spent. */
+  listing?: Listing;
+  /** How long the call may take. Two minutes unless it is given. */
+  timeoutMs?: number;
+  fetch?: typeof fetch;
+  now?: () => number;
+}
+
+/**
+ * The answer of a checked instance, as the bytes it sealed. Chutes bills a call once its instance has answered, so an
+ * answer that does not open has been paid for; a refusal before that costs nothing.
+ */
+export async function call({ auth, chute, checked, body, listing, timeoutMs = CALL_MS, fetch: get = fetch, now = Date.now }: CallOptions): Promise<Buffer> {
+  const { instance, e2eKey } = checked;
+  if (!checked.passed) throw new Error(`instance ${instance} did not pass its checks`);
+  if (now() - checked.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
+  if ((body as { stream?: unknown }).stream === true) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
+  const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
+  let listed = entry(listing);
+  if (!listed?.nonces.length) listed = entry(await listInstances({ auth, chute, fetch: get, now }));
+  if (!listed) throw new Error(`Chutes does not list instance ${instance} for chute ${chute} now`);
+  // A new key is a new enclave under the old name: what was checked is gone, and a request sealed to it would not open.
+  if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again`);
+  const token = listed.nonces.shift();
+  if (!token) throw new Error(`Chutes issued no nonce for instance ${instance}`);
+
+  const sealed = seal(e2eKey, body);
+  const url = `${CHUTES_API}/e2e/invoke`;
+  const headers = { ...authorize(auth, "POST", url, sealed.blob), "x-chute-id": chute, "x-instance-id": instance, "x-e2e-nonce": token, "x-e2e-stream": "false", "x-e2e-path": "/v1/chat/completions", "content-type": "application/octet-stream" };
+  const response = await get(url, { method: "POST", headers, body: sealed.blob, signal: AbortSignal.timeout(timeoutMs) });
+  if (response.status === 402) {
+    await response.body?.cancel().catch(() => undefined);
+    throw new Error("Chutes refuses for lack of balance");
+  }
+  if (!response.ok) throw new Error(`instance ${instance} ${await refusal(response)}`);
+  const blob = Buffer.from(await response.arrayBuffer());
+  try {
+    return open(blob, sealed.replyKey);
+  } catch (error) {
+    throw new Error(`the answer from instance ${instance} did not open: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}

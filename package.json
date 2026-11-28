@@ -1,0 +1,52 @@
+{
+  "name": "@brainchain/chutes-attest",
+  "version": "0.1.0",
+  "description": "Check a Chutes TEE instance's attestation in Node before sealing a request to its key, then call it over Chutes' end-to-end encrypted route.",
+  "license": "MIT",
+  "author": "BrainChain",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/usebrainchain/chutes-attest.git"
+  },
+  "keywords": [
+    "chutes",
+    "bittensor",
+    "tdx",
+    "attestation",
+    "nvidia",
+    "ml-kem"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "npm run build",
+    "test": "tsc -p tsconfig.test.json && vitest run"
+  },
+  "dependencies": {
+    "@noble/post-quantum": "0.4.1",
+    "@phala/dcap-qvl": "0.7.3",
+    "@scure/base": "1.2.6",
+    "@scure/sr25519": "0.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "typescript": "5.9.3",
+    "vitest": "2.1.9"
+  }
+}
