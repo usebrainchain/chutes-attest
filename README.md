@@ -112,6 +112,9 @@ Chutes bills a call once its instance has answered. An answer that does not open
 
     npm ci
     npm test
+    npm run consumer
+
+`npm run consumer` packs the package, installs the tarball into an empty project, imports it as ESM, requires it as CommonJS and type-checks a TypeScript consumer against it.
 
 The tests make no request. They replay a quote with Intel's collateral, and one instance's evidence with NVIDIA's reply and key, as Chutes, Intel and NVIDIA served them on 27 and 28 Nov 2026, with the clock where it stood; stand-ins for Chutes, Intel and NVIDIA cover each check's refusals. A btauth/1 signature made by the Bittensor SDK is verified against the payload of the specification's example.
 
