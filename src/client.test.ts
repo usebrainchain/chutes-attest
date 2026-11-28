@@ -105,6 +105,16 @@ describe("a call", () => {
     expect(chutes.state.invoked).toEqual([]);
   });
 
+  it("sends no body that is not a plain object with messages, each an object with a role, and spends no nonce on one", async () => {
+    const { chutes, calls } = await ready();
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    const bodies: unknown[] = [undefined, null, JSON.stringify(ASKED), [ASKED], new Map(), { model: MODEL, max_tokens: 64 }, { ...ASKED, messages: [] }, { ...ASKED, messages: "hi" }, { ...ASKED, messages: ["hi"] }, { ...ASKED, messages: [{ content: "hi" }] }, { ...ASKED, messages: [{ role: 1, content: "hi" }] }];
+    for (const body of bodies) await expect(calls({ listing, body: body as object }), JSON.stringify(body) ?? String(body)).rejects.toThrow(TypeError);
+    expect(listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces).toHaveLength(10);
+    expect([chutes.state.listings, chutes.state.invoked.length]).toEqual([1, 0]);
+    expect((await calls({ listing, body: Object.assign(Object.create(null), ASKED) as object })).toString("utf8")).toBe(ANSWER);
+  });
+
   it("calls no instance that failed its checks or was checked more than an hour ago, and no streamed answer", async () => {
     const failed = await ready(["inst-a"], { quote: (quote) => (quote.debug = true) });
     await expect(failed.calls()).rejects.toThrow("instance inst-a did not pass its checks");

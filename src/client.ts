@@ -7,6 +7,7 @@ import { ask, ID, json, read, reason, refusal, refusalOf } from "./http.js";
 import { isKey, open, seal } from "./seal.js";
 
 export const CHUTES_MODELS = "https://llm.chutes.ai/v1/models";
+const isPlain = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && [Object.prototype, null].includes(Object.getPrototypeOf(value));
 const READ_MS = 30_000;
 const LISTING_MS = 15_000;
 const CALL_MS = 120_000;
@@ -128,8 +129,11 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   if (listing && listing.chute !== chute) throw new TypeError(`The listing is for chute ${String(listing.chute)}, not ${chute}.`);
   if (!kept.passed) throw new Error(`instance ${instance} did not pass its checks`);
   if (now() - kept.at > CHECK_LIFE_MS) throw new Error(`instance ${instance} was checked more than an hour ago: check it again`);
+  // A body the instance cannot use is refused here: there, it would come back as a refusal nobody can read.
+  if (!isPlain(body)) throw new TypeError("body must be a plain object, as OpenAI's chat completions take it.");
+  const { messages, stream } = body;
+  if (!Array.isArray(messages) || messages.length === 0 || !messages.every((message) => isPlain(message) && typeof message.role === "string")) throw new TypeError("body.messages must list at least one message, each an object with a string role.");
   // The servers behind Chutes read "true", 1 and "yes" as true too, and a streamed answer would not open here.
-  const { stream } = body as { stream?: unknown };
   if (stream !== undefined && stream !== false) throw new TypeError("The encrypted route is called for a whole answer here: leave stream out or send false.");
   const entry = (from: Listing | undefined) => (from && from.until > now() ? from.instances.find((listed) => listed.instance === instance) : undefined);
   let listed = entry(listing);
