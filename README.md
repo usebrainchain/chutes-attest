@@ -44,7 +44,7 @@ const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
 
 The seed is the 32 bytes as `0x` and 64 hex digits, not a Bittensor keyfile. A Bittensor wallet keeps it as `secretSeed` in the hotkey's file, `~/.bittensor/wallets/<wallet>/hotkeys/<hotkey>`, which is JSON. Getting it from a mnemonic is out of scope here: `btcli wallet regen-hotkey` writes such a file from one.
 
-`examples/api-key.mjs` and `examples/gamma.mjs` run these against Chutes and print every check.
+The repository's `examples/api-key.mjs` and `examples/gamma.mjs` run these against Chutes and print every check. They are in the repository, not in the npm package; run them from a clone after `npm ci`.
 
 ## What each check proves
 
@@ -68,7 +68,7 @@ Collateral past its date fails the `quote` check. While Intel's service and Phal
 
 ## A call
 
-`listInstances` asks Chutes which instances serve a chute. It names a few, picked at random, each with its key and ten single-use nonces. An instance listed with anything but a well-formed ML-KEM-768 key is passed over. The nonces are used until ten seconds before the earlier of the two times Chutes gives for them, `nonce_expires_in` counted from the asking and `nonce_expires_at`.
+`listInstances` asks Chutes which instances serve a chute. It names a few, picked at random, each with its key and ten single-use nonces. Neither the instance list nor an instance's evidence is billed, but Chutes answers both only for an account it takes: a key with balance, or a hotkey that has spent Gamma at Chutes' service hotkey. Without one, both are refused for lack of balance. An instance listed with anything but a well-formed ML-KEM-768 key is passed over. The nonces are used until ten seconds before the earlier of the two times Chutes gives for them, `nonce_expires_in` counted from the asking and `nonce_expires_at`.
 
 `call` takes a nonce for the checked instance, seals the request (ML-KEM-768, HKDF-SHA256, ChaCha20-Poly1305), sends it to `https://api.chutes.ai/e2e/invoke` and opens the reply under the one-time key it sent inside the request. When the instance list it is given as `listing` has no nonce left for the instance, or has lapsed, it asks for a new list and writes it into that object, so the calls after it use the new nonces too. It refuses:
 
@@ -104,7 +104,7 @@ When the instance refuses the request itself, for a body it cannot use, Chutes p
 
 - `checkInstance({ auth, instance, e2eKey, measurements?, collateral?, fetch? })`: the checks and the evidence record, frozen. Its nonce, its clock and Intel's verification cannot be set from outside.
 - `verifyQuote(quote, { collateral?, now? })`: a TDX quote verified to Intel's root, or why it does not verify. A quote that does not parse is said to be one before any collateral is fetched. `now` is a function returning milliseconds, as everywhere else.
-- `listInstances({ auth, chute, fetch?, now? })`: `{ chute, instances, until }`. `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: the answer's bytes. `chuteOf(model, { fetch? })`: the chute behind a model on `https://llm.chutes.ai/v1/models`, refusing one Chutes does not serve from an enclave.
+- `listInstances({ auth, chute, fetch?, now? })`: `{ chute, instances: [{ instance, e2eKey, nonces }], until }`, where `until` is when the nonces stop being used, in milliseconds since the epoch. `call({ auth, chute, checked, body, listing?, timeoutMs?, fetch? })`: the answer's bytes. `chuteOf(model, { fetch? })`: the chute behind a model on `https://llm.chutes.ai/v1/models`, refusing one Chutes does not serve from an enclave.
 - `fetch` carries the requests to Chutes and NVIDIA. Intel's collateral is fetched by `@phala/dcap-qvl` with the global `fetch`, from Intel's service and then Phala's cache, 30 seconds each; when both fail, the error holds both reasons.
 - `seal(e2eKey, body)` and `open(blob, replyKey)`: the encrypted route's framing. `isKey(text)`: the FIPS 203 key check.
 - `hotkey(seed)`, `signed(hotkey, request)` and `payload(request, sender)`: btauth/1, as at bittensor.com/docs/guides/signed-requests, with sr25519 in Substrate's signing context. `isSs58(text)`: whether a text is an ss58 address, checksum included. `auth` is `{ key: "<the API key>" }` or `{ hotkey, receiver? }` with a hotkey made by `hotkey(seed)`; the receiver is Chutes' service hotkey, `CHUTES_SERVICE_HOTKEY`, unless it is given. Anything else is refused before any request, in words that never repeat what was passed.
