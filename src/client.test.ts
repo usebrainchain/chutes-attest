@@ -215,7 +215,7 @@ describe("a call", () => {
     expect(unlisted.cause).toBeInstanceOf(TypeError);
   });
 
-  it("reads an instance's refusal sealed to the reply key, and says when Chutes passed one on that cannot be read, without its ciphertext", async () => {
+  it("says when Chutes passed on an instance's refusal, which cannot be read, without its ciphertext", async () => {
     const recorded = JSON.parse(readFileSync(new URL("./fixtures/instance-refusal.json", import.meta.url), "utf8")) as { status: number; contentType: string; body: string };
     const { chutes, calls } = await ready();
     chutes.state.answers.set("inst-a", () => new Response(recorded.body, { status: recorded.status, headers: { "content-type": recorded.contentType } }));
@@ -223,13 +223,6 @@ describe("a call", () => {
     expect(unread.message).toBe("instance inst-a refused the request (400) in a reply sealed for Chutes' own channel to the instance, which cannot be read here: check the request body");
     const sealed = (JSON.parse(recorded.body) as { detail: string }).detail;
     expect(unread.message).not.toContain(sealed.slice(0, 16));
-    const refusal = JSON.stringify({ detail: [{ loc: ["body", "messages"], msg: "Field required", type: "missing" }] });
-    const answered = "instance inst-a answered 400: [{\"loc\":[\"body\",\"messages\"],\"msg\":\"Field required\",\"type\":\"missing\"}]. The instance answered, so Chutes may have billed the call.";
-    const replyKey = (request: Record<string, unknown>) => Buffer.from(request.e2e_response_pk as string, "base64");
-    chutes.state.answers.set("inst-a", (request) => new Response(sealReply(refusal, replyKey(request)), { status: 400 }));
-    await expect(calls()).rejects.toThrow(answered);
-    chutes.state.answers.set("inst-a", (request) => Response.json({ detail: sealReply(refusal, replyKey(request)).toString("base64") }, { status: 400 }));
-    await expect(calls()).rejects.toThrow(answered);
   });
 
   it("does not hand back an answer that does not open under the reply key", async () => {

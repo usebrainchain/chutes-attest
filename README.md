@@ -82,7 +82,7 @@ Pass `call` the `listing` the instance was checked from. Without one, `call` ask
 
 Chutes bills a call once its instance has answered it. An answer that does not open has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
 
-When the instance refuses the request itself, for a body it cannot use, Chutes passes the refusal on as it came: sealed for Chutes' own channel to the instance, which nobody else can open. The error then says the instance refused and to check the request body; it does not repeat the ciphertext. A refusal sealed to the reply key would be opened and shown.
+When the instance refuses the request itself, for a body it cannot use, Chutes passes the refusal on as it came: sealed for Chutes' own channel to the instance, which nobody else can open. The error then says the instance refused and to check the request body; it does not repeat the ciphertext.
 
 ## What is not checked
 

@@ -82,27 +82,17 @@ export async function listInstances({ auth, chute, fetch: get = fetch, now = Dat
 }
 
 /**
- * Why a call was refused. An instance's refusal sealed to the reply key is opened and read. Chutes passes an instance's
- * own refusal on as it came, sealed for Chutes' channel to the instance, which nobody else can open: that is said,
- * without the ciphertext. Chutes' own refusals are plain text.
+ * Why a call was refused. An instance's own refusal is not opened: Chutes re-encrypts the request on its own channel to
+ * the instance and forwards the instance's refusal as it came, so no reply key opens it. That is said, without the
+ * ciphertext. Chutes' own refusals are plain text.
  */
-async function refused(response: Response, instance: string, replyKey: Uint8Array): Promise<string> {
-  const bytes = Buffer.from(await response.arrayBuffer().catch(() => new ArrayBuffer(0)));
-  const text = bytes.toString("utf8");
+async function refused(response: Response, instance: string): Promise<string> {
+  const text = await response.text().catch(() => "");
   let detail: unknown;
   try {
     ({ detail } = JSON.parse(text) as { detail?: unknown });
   } catch {
-    // Not JSON: the body itself may be the sealed refusal.
-  }
-  for (const blob of [bytes, typeof detail === "string" ? Buffer.from(detail, "base64") : undefined]) {
-    let opened: string;
-    try {
-      opened = open(blob ?? Buffer.alloc(0), replyKey).toString("utf8");
-    } catch {
-      continue;
-    }
-    return `instance ${instance} ${refusalOf(response.status, opened)}. The instance answered, so Chutes may have billed the call.`;
+    // Not JSON: a proxy's page, which refusalOf shortens.
   }
   if (typeof detail === "string" && /^[A-Za-z0-9+/=_-]{64,}$/.test(detail)) return `instance ${instance} refused the request (${response.status}) in a reply sealed for Chutes' own channel to the instance, which cannot be read here: check the request body`;
   return `instance ${instance} ${refusalOf(response.status, text)}`;
@@ -183,7 +173,7 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
     await response.body?.cancel().catch(() => undefined);
     throw new Error("Chutes refuses for lack of balance");
   }
-  if (!response.ok) throw new Error(await refused(response, instance, sealed.replyKey));
+  if (!response.ok) throw new Error(await refused(response, instance));
   let blob: Buffer;
   try {
     blob = Buffer.from(await response.arrayBuffer());
