@@ -80,7 +80,9 @@ Collateral past its date fails the `quote` check. While Intel's service and Phal
 
 When a new list does not name the instance, the error says so: Chutes names a few at random, so asking again may name it. When the nonces it gives lapse before they can be used, the error says to check the clock against Chutes'.
 
-Chutes bills a call once its instance has answered. An answer that does not open has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
+Chutes bills a call once its instance has answered it. An answer that does not open has been billed. A call that got no reply may have been billed if the request reached the instance, and the error says so. A call this package refuses is never sent.
+
+When the instance refuses the request itself, for a body it cannot use, Chutes passes the refusal on as it came: sealed for Chutes' own channel to the instance, which nobody else can open. The error then says the instance refused and to check the request body; it does not repeat the ciphertext. A refusal sealed to the reply key would be opened and shown.
 
 ## What is not checked
 

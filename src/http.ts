@@ -45,7 +45,11 @@ export async function read<T>(get: typeof fetch, url: string, init: RequestInit,
 
 /** What Chutes says of a request it refused: a stale signature, a spent nonce and a wrong key all come as one status. */
 export async function refusal(response: Response): Promise<string> {
-  const text = await response.text().catch(() => "");
+  return refusalOf(response.status, await response.text().catch(() => ""));
+}
+
+/** A refusal's status and body as the message `refusal` gives. */
+export function refusalOf(status: number, text: string): string {
   let detail: unknown = text;
   try {
     ({ detail } = JSON.parse(text) as { detail?: unknown });
@@ -54,5 +58,5 @@ export async function refusal(response: Response): Promise<string> {
   }
   // FastAPI words a refusal of the request's shape as a list of objects, which is kept as its JSON.
   const said = typeof detail === "string" ? detail : typeof detail === "object" && detail !== null ? JSON.stringify(detail) : "";
-  return `answered ${response.status}${said ? `: ${said.slice(0, 160)}` : ""}`;
+  return `answered ${status}${said ? `: ${said.slice(0, 160)}` : ""}`;
 }
