@@ -5,7 +5,7 @@
 import { createHash, createPublicKey, randomBytes, verify as verifySignature, X509Certificate, type JsonWebKey } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 
-import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
+import { getCollateral, getCollateralFromPcs, PHALA_PCCS_URL, Quote as DcapQuote, verify as dcapVerify, type Collateral } from "@phala/dcap-qvl";
 
 import { authorize, checkAuth, type Auth } from "./auth.js";
 import { ask, ID, json, read, reason, refusal } from "./http.js";
@@ -49,7 +49,8 @@ export interface EvidenceRecord {
   instance: string;
   nonce: string;
   e2eKey: string;
-  quote: unknown;
+  /** The TDX quote in base64, as Chutes sent it. */
+  quote: string;
   gpuEvidence: unknown;
   certificate: unknown;
   signature: unknown;
@@ -111,6 +112,13 @@ const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").updat
  * Intel's collateral cannot be had, which says nothing about the quote. The collateral is fetched unless it is passed.
  */
 export async function verifyQuote(quote: Uint8Array, { collateral, now = Date.now }: { collateral?: Collateral; now?: () => number } = {}): Promise<Quote | string> {
+  if (!(quote instanceof Uint8Array)) throw new TypeError('The quote must be its bytes. Chutes sends it in base64: pass Buffer.from(text, "base64").');
+  // No collateral helps a quote that does not parse, so nothing is fetched for one.
+  try {
+    DcapQuote.parse(quote);
+  } catch (error) {
+    return `the quote does not parse as a TDX quote (${reason(error)}); Chutes sends it in base64`;
+  }
   // Intel signs the collateral whoever serves it, so Phala's cache of it stands in when Intel's own service does not answer.
   collateral ??= await getCollateralFromPcs(quote).catch((intel: unknown) =>
     getCollateral(PHALA_PCCS_URL, quote).catch((phala: unknown) => {
@@ -243,17 +251,18 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   const response = await ask(get, url, { headers: authorize(auth, "GET", url), signal: AbortSignal.timeout(EVIDENCE_MS) }, `instance ${instance}'s evidence`);
   if (!response.ok) throw new Error(`instance ${instance}'s evidence ${await refusal(response)}`);
   const evidence = await json<Record<string, unknown>>(response, `instance ${instance}'s evidence`);
-  if (typeof evidence.quote !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);
+  const { quote: sent } = evidence;
+  if (typeof sent !== "string") throw new Error(`instance ${instance}'s evidence came without a quote`);
 
   const done = (checks: Check[], more: Partial<EvidenceRecord> = {}): Checked => {
     const passed = checks.length === 7 && checks.every((check) => check.passed);
-    const { quote: sent, gpu_evidence: gpuEvidence, certificate, signature, attested_body: attestedBody } = evidence;
+    const { gpu_evidence: gpuEvidence, certificate, signature, attested_body: attestedBody } = evidence;
     const record: EvidenceRecord = { instance, nonce, e2eKey, quote: sent, gpuEvidence, certificate, signature, attestedBody, ...more, verdict: { verified: passed, checks }, fetchedAt: new Date(at).toISOString() };
     const checked: Checked = Object.freeze({ instance, e2eKey, passed, checks: Object.freeze(checks), record, at });
     issued.set(checked, { instance, e2eKey, passed, at });
     return checked;
   };
-  const report = await verified(Buffer.from(evidence.quote, "base64"));
+  const report = await verified(Buffer.from(sent, "base64"));
   if (typeof report === "string") return done([{ id: "quote", passed: false, detail: report }]);
 
   const { status, advisories, mrtd, rtmrs, reportData } = report;

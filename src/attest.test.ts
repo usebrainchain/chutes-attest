@@ -42,6 +42,17 @@ describe("a quote against Intel's root", () => {
     expect(new Set(asked).size).toBe(2);
   });
 
+  it("says a quote that does not parse is none, and fetches nothing for it", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL) => {
+      asked.push(String(input));
+      throw new TypeError("fetch failed");
+    });
+    for (const bad of [Buffer.alloc(16), new Uint8Array(0), Buffer.from(kept.quote, "hex"), quote.subarray(0, 600)]) expect(await verifyQuote(bad)).toBe("the quote does not parse as a TDX quote (Not enough data to fill buffer); Chutes sends it in base64");
+    await expect(verifyQuote(kept.quote as never)).rejects.toThrow(TypeError);
+    expect(asked).toEqual([]);
+  });
+
   it("verifies no quote with a byte changed in the report, its attributes or its signature, and none on collateral past its date", async () => {
     // The debug bit, the MRTD, the report data and the signature over them.
     for (const offset of [48 + 120, 48 + 136, 48 + 520, 640]) {
@@ -85,6 +96,8 @@ describe("evidence Chutes served, replayed", () => {
     expect(outcome(checked.checks)).toEqual(ALL);
     expect(checked.passed).toBe(true);
     expect(judged).toEqual({ nonce: sha256(kept.nonce + kept.e2eKey).toString("hex"), arch: kept.evidence.gpu_evidence[0]!.arch, evidence_list: kept.evidence.gpu_evidence.map(({ evidence, certificate }) => ({ evidence, certificate })), claims_version: "3.0" });
+    const recordedQuote: string = checked.record.quote;
+    expect(Buffer.from(recordedQuote, "base64").equals(Buffer.from(kept.evidence.quote as string, "base64"))).toBe(true);
     expect(checked.record).toMatchObject({ instance: kept.instance, nonce: kept.nonce, e2eKey: kept.e2eKey, quote: kept.evidence.quote, nvidia: kept.nvidia, tcb: { status: "UpToDate", advisories: [] }, verdict: { verified: true }, fetchedAt: new Date(kept.at).toISOString() });
   });
 
