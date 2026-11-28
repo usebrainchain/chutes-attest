@@ -52,5 +52,7 @@ export async function refusal(response: Response): Promise<string> {
   } catch {
     // Not JSON, such as a proxy's error page: its first 160 characters say enough.
   }
-  return `answered ${response.status}${typeof detail === "string" && detail ? `: ${detail.slice(0, 160)}` : ""}`;
+  // FastAPI words a refusal of the request's shape as a list of objects, which is kept as its JSON.
+  const said = typeof detail === "string" ? detail : typeof detail === "object" && detail !== null ? JSON.stringify(detail) : "";
+  return `answered ${response.status}${said ? `: ${said.slice(0, 160)}` : ""}`;
 }

@@ -5,6 +5,7 @@ import type { Collateral } from "@phala/dcap-qvl";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { checkInstance, CHUTES_API, examine, NVIDIA, verifyQuote, type Check, type Quote } from "./attest.js";
+import type { Collateral as Exported } from "./index.js";
 import { certificate, forger, host, instance, MEASUREMENT, NOON, sha256, stranger, world, type Bend } from "./fixtures/world.js";
 
 const KEY = { key: "cpk-test" };
@@ -15,12 +16,12 @@ const ALL = [["quote", true], ["tcb", true], ["debug", true], ["measurements", t
 const outcome = (checks: readonly Check[]) => checks.map(({ id, passed }) => [id, passed]);
 
 describe("a quote against Intel's root", () => {
-  const kept = fixture<{ at: number; nonce: string; e2eKey: string; quote: string; mrtd: string; rtmrs: string[]; collateral: Collateral }>("quote.json");
+  const kept = fixture<{ at: number; nonce: string; e2eKey: string; quote: string; mrtd: string; rtmrs: string[]; collateral: Exported }>("quote.json");
   const quote = Buffer.from(kept.quote, "base64");
   const at = kept.at * 1000;
 
   it("verifies a quote Chutes served and reads from it what the checks compare", async () => {
-    const verified = (await verifyQuote(quote, { collateral: kept.collateral, now: at })) as Quote;
+    const verified = (await verifyQuote(quote, { collateral: kept.collateral, now: () => at })) as Quote;
     expect(verified).toMatchObject({ status: "UpToDate", advisories: [], debug: false, mrtd: kept.mrtd, rtmrs: kept.rtmrs });
     expect(verified.reportData.subarray(0, 32).equals(sha256(kept.nonce + kept.e2eKey))).toBe(true);
   });
@@ -46,9 +47,9 @@ describe("a quote against Intel's root", () => {
     for (const offset of [48 + 120, 48 + 136, 48 + 520, 640]) {
       const changed = Buffer.from(quote);
       changed[offset]! ^= 1;
-      expect(typeof (await verifyQuote(changed, { collateral: kept.collateral, now: at })), String(offset)).toBe("string");
+      expect(typeof (await verifyQuote(changed, { collateral: kept.collateral, now: () => at })), String(offset)).toBe("string");
     }
-    expect(await verifyQuote(quote, { collateral: kept.collateral, now: at + 40 * 86_400_000 })).toMatch(/expired/i);
+    expect(await verifyQuote(quote, { collateral: kept.collateral, now: () => at + 40 * 86_400_000 })).toMatch(/expired/i);
   });
 });
 

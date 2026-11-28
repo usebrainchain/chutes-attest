@@ -155,6 +155,18 @@ describe("a call", () => {
     await expect(second.calls()).rejects.toThrow("Chutes refuses for lack of balance");
   });
 
+  it("spends no nonce on a body that does not serialize or a timeout that is no time, and keeps a refusal's detail when it is a list", async () => {
+    const { chutes, calls } = await ready();
+    const listing = await listInstances({ auth: KEY, chute: CHUTE, fetch: chutes.fetch, now: chutes.now });
+    const nonces = listing.instances.find(({ instance: id }) => id === "inst-a")!.nonces;
+    await expect(calls({ listing, body: { ...ASKED, seed: 7n } })).rejects.toThrow(TypeError);
+    await expect(calls({ listing, timeoutMs: -1 })).rejects.toThrow(RangeError);
+    expect(nonces).toHaveLength(10);
+    chutes.state.answers.set("inst-a", () => Response.json({ detail: [{ loc: ["body", "messages"], msg: "Field required", type: "missing" }] }, { status: 422 }));
+    await expect(calls({ listing })).rejects.toThrow('instance inst-a answered 422: [{"loc":["body","messages"],"msg":"Field required","type":"missing"}]');
+    expect(nonces).toHaveLength(9);
+  });
+
   it("names the instance and keeps the cause when no reply came, and says Chutes may have billed", async () => {
     const { chutes, calls } = await ready();
     const lost = new TypeError("fetch failed");

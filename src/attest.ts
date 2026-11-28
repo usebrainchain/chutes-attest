@@ -71,6 +71,7 @@ export interface Checked {
   /** The key the instance was checked under: the one its answers are sealed to. */
   readonly e2eKey: string;
   readonly passed: boolean;
+  /** The checks made, in order. A failed quote ends them, and any other failure leaves NVIDIA unasked, so there are 1, 6 or 7. */
   readonly checks: readonly Check[];
   readonly record: EvidenceRecord;
   /** When the evidence was asked for, in milliseconds. */
@@ -109,7 +110,7 @@ const sha256 = (data: string | Uint8Array): Buffer => createHash("sha256").updat
  * The quote as verified to Intel's root, or why it does not verify, collateral past its date included. Throws when
  * Intel's collateral cannot be had, which says nothing about the quote. The collateral is fetched unless it is passed.
  */
-export async function verifyQuote(quote: Buffer, { collateral, now = Date.now() }: { collateral?: Collateral; now?: number } = {}): Promise<Quote | string> {
+export async function verifyQuote(quote: Uint8Array, { collateral, now = Date.now }: { collateral?: Collateral; now?: () => number } = {}): Promise<Quote | string> {
   // Intel signs the collateral whoever serves it, so Phala's cache of it stands in when Intel's own service does not answer.
   collateral ??= await getCollateralFromPcs(quote).catch((intel: unknown) =>
     getCollateral(PHALA_PCCS_URL, quote).catch((phala: unknown) => {
@@ -118,7 +119,7 @@ export async function verifyQuote(quote: Buffer, { collateral, now = Date.now() 
   );
   let verified: ReturnType<typeof dcapVerify>;
   try {
-    verified = dcapVerify(quote, collateral, Math.floor(now / 1000));
+    verified = dcapVerify(quote, collateral, Math.floor(now() / 1000));
   } catch (error) {
     return reason(error);
   }
@@ -230,7 +231,7 @@ export function checkInstance({ auth, instance, e2eKey, measurements, collateral
 }
 
 /** `checkInstance` with the seams the tests set. */
-export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now: now() }) }: Seams = {}): Promise<Checked> {
+export async function examine({ auth, instance, e2eKey, measurements, collateral, fetch: get = fetch }: CheckOptions, { nonce = randomBytes(32).toString("hex"), now = Date.now, quote: verified = (bytes) => verifyQuote(bytes, { collateral, now }) }: Seams = {}): Promise<Checked> {
   if (!ID.test(instance)) throw new TypeError(`"${instance}" is not an instance id as Chutes issues them.`);
   if (!isKey(e2eKey)) throw new TypeError("The instance's key is not an ML-KEM-768 key in base64.");
   if (!/^[0-9a-f]{64}$/.test(nonce)) throw new TypeError("The nonce must be 32 bytes in lowercase hex.");

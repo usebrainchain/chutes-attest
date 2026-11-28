@@ -117,16 +117,19 @@ export async function send({ auth, chute, checked, body, listing, timeoutMs = CA
   }
   // A new key is a new enclave under the old name: what was checked is gone, and a request sealed to it would not open.
   if (listed.e2eKey !== e2eKey) throw new Error(`Chutes lists instance ${instance} under a key other than the one checked: check it again`);
-  const token = listed.nonces.shift();
+  const [token] = listed.nonces;
   if (!token) throw new Error(`Chutes issued no nonce for instance ${instance}`);
   if (!ID.test(token)) throw new TypeError("The listing holds a nonce Chutes would not issue.");
 
+  // A body that does not serialize, or a timeout that is no time, throws before the nonce is spent.
   const sealed = seal(e2eKey, body);
+  const signal = AbortSignal.timeout(timeoutMs);
   const url = `${CHUTES_API}/e2e/invoke`;
   const headers = { ...authorize(auth, "POST", url, sealed.blob), "x-chute-id": chute, "x-instance-id": instance, "x-e2e-nonce": token, "x-e2e-stream": "false", "x-e2e-path": "/v1/chat/completions", "content-type": "application/octet-stream" };
+  listed.nonces.shift();
   let response: Response;
   try {
-    response = await get(url, { method: "POST", headers, body: sealed.blob, signal: AbortSignal.timeout(timeoutMs) });
+    response = await get(url, { method: "POST", headers, body: sealed.blob, signal });
   } catch (error) {
     throw new Error(`the call to instance ${instance} got no reply: ${reason(error)}. If the request reached the instance, Chutes may have billed it.`, { cause: error });
   }

@@ -10,7 +10,7 @@ import { ml_kem768 } from "@noble/post-quantum/ml-kem.js";
 const KEM_CIPHERTEXT = 1088;
 const KEM_MODULUS = 3329;
 // An answer is gzip inside the seal, so its size is bounded before it is unpacked.
-export const ANSWER_MAX = 32 * 1024 * 1024;
+const ANSWER_MAX = 32 * 1024 * 1024;
 
 const derive = (secret: Uint8Array, kem: Uint8Array, info: string): Buffer => Buffer.from(hkdfSync("sha256", secret, kem.subarray(0, 16), info, 32));
 
