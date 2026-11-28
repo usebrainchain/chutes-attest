@@ -134,6 +134,8 @@ describe("evidence Chutes served, replayed", () => {
     const nonce = `${kept.nonce.slice(0, 63)}${kept.nonce[63] === "0" ? "1" : "0"}`;
     const failed = async (asked: Parameters<typeof check>[1]) => (await check(undefined, asked)).checked.checks.filter((one) => !one.passed).map(({ id }) => id);
     expect(await failed({ e2eKey: key.toString("base64") })).toEqual(["binding"]);
+    const unbound = (await check(undefined, { e2eKey: key.toString("base64") })).checked.checks.find(({ id }) => id === "binding")!;
+    expect(unbound.detail).toMatch(/^the quote's report data begins [0-9a-f]{8}, not [0-9a-f]{8} as the hash of the nonce and this key does: the key may be another instance's$/);
     expect(await failed({ nonce })).toEqual(["binding", "sender"]);
     const matched = (await check()).checked.record.measurement!;
     expect(await failed({ measurements: kept.measurements.filter((entry) => (entry as { name?: unknown }).name !== matched.name) })).toEqual(["measurements"]);

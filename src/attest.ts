@@ -271,6 +271,7 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
   const measurement = measurements.find((entry) => typeof entry === "object" && entry !== null && same(entry.mrtd, mrtd) && rtmrs.every((rtmr, i) => same(entry[`rtmr${i}` as "rtmr0"], rtmr)));
   // The instance hashes the nonce and its key as the texts they travel as: hex and base64.
   const bound = sha256(nonce + e2eKey);
+  const binds = reportData.subarray(0, 32).equals(bound);
   let sender: string | null;
   try {
     sender = unsigned(evidence, nonce, reportData);
@@ -282,7 +283,9 @@ export async function examine({ auth, instance, e2eKey, measurements, collateral
     { id: "tcb", passed: status === "UpToDate" && advisories.length === 0, detail: `${status}${advisories.length > 0 ? `, advisories ${advisories.join(", ")}` : ""}` },
     { id: "debug", passed: !report.debug, detail: report.debug ? "the enclave runs in debug mode" : "off" },
     { id: "measurements", passed: Boolean(measurement), detail: measurement ? `${String(measurement.name)}, version ${String(measurement.version)}` : "MRTD and RTMRs match none of the measurements Chutes publishes" },
-    { id: "binding", passed: reportData.subarray(0, 32).equals(bound), detail: "report data against the hash of the nonce and the instance's key" },
+    binds
+      ? { id: "binding", passed: true, detail: "report data against the hash of the nonce and the instance's key" }
+      : { id: "binding", passed: false, detail: `the quote's report data begins ${reportData.subarray(0, 4).toString("hex")}, not ${bound.subarray(0, 4).toString("hex")} as the hash of the nonce and this key does: the key may be another instance's` },
     { id: "sender", passed: sender === null, detail: sender ?? "signed by the key the quote covers" },
   ];
   const more = { tcb: { status, advisories }, ...(measurement ? { measurement: { name: measurement.name, version: measurement.version } } : {}) };
