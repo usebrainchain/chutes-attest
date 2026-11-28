@@ -83,6 +83,31 @@ describe("btauth/1", () => {
     expect(new Set(Array.from({ length: 50 }, () => nonces(() => clock)())).size).toBeGreaterThan(40);
   });
 
+  it("takes a seed only as its 32 bytes, says which usual mistake was made, and never repeats the seed", () => {
+    // A seed for this test alone.
+    const hex = "01".repeat(32);
+    const mistakes: [unknown, string][] = [
+      [Buffer.from(`0x${hex}`, "hex"), 'hotkey takes a 32-byte seed, not 0 bytes. Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first.'],
+      [Buffer.from(`0x${hex}`), `hotkey takes a 32-byte seed, not 66 bytes. These are the seed's hex digits as text: decode them with Buffer.from(text.slice(2), "hex").`],
+      [Buffer.from(hex), `hotkey takes a 32-byte seed, not 64 bytes. These are the seed's hex digits as text: decode them with Buffer.from(text.slice(2), "hex").`],
+      [Buffer.from(JSON.stringify({ secretSeed: `0x${hex}`, ss58Address: ALICE })), `hotkey takes a 32-byte seed, not 148 bytes. A Bittensor hotkey file is JSON, and the seed is its secretSeed.`],
+      [Buffer.from("bottom drive obey lake curtain smoke basket hold race lonely fit walk"), "hotkey takes a 32-byte seed, not 69 bytes."],
+      [`0x${hex}`, 'hotkey takes the seed\'s 32 bytes, not text: for 0x and 64 hex digits, pass Buffer.from(text.trim().slice(2), "hex").'],
+      [[1, 2, 3], "hotkey takes the seed's 32 bytes, as a Uint8Array."],
+    ];
+    for (const [seed, message] of mistakes) {
+      let thrown: unknown;
+      try {
+        hotkey(seed as Uint8Array);
+      } catch (error) {
+        thrown = error;
+      }
+      expect((thrown as Error).message, message.slice(0, 40)).toBe(message);
+      expect((thrown as Error).message).not.toContain(hex.slice(0, 16));
+    }
+    expect(hotkey(Buffer.from(hex, "hex")).address).toBe("5CcyqxXnJucaCnQQvvUg5EPzj1uoNAxACZvzArHw5aVDvgNH");
+  });
+
   it("knows an ss58 address from a mistyped one", () => {
     for (const address of [ALICE, BOB, CHUTES]) expect(isSs58(address), address).toBe(true);
     // The last is //Alice on Polkadot, whose addresses carry another prefix.

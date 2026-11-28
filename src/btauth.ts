@@ -45,8 +45,20 @@ export function isSs58(text: string): boolean {
   return bytes.length === 35 && bytes[0] === SS58_PREFIX && checksum(bytes.subarray(0, 33)).equals(bytes.subarray(33));
 }
 
+/** Why the bytes given as a seed are none, with the usual mistake that gives them. The seed itself is never repeated. */
+function notSeed(seed: Uint8Array): string {
+  const text = Buffer.from(seed).toString("latin1").trim();
+  if (seed.length === 0) return '. Buffer.from(text, "hex") gives no bytes for a text that starts with 0x: slice the 0x off first';
+  if (/^(0x)?[0-9a-fA-F]{64}$/.test(text)) return '. These are the seed\'s hex digits as text: decode them with Buffer.from(text.slice(2), "hex")';
+  if (text.startsWith("{")) return ". A Bittensor hotkey file is JSON, and the seed is its secretSeed";
+  return "";
+}
+
 /** The hotkey of a 32-byte sr25519 seed, as the Bittensor SDK's `Keypair.create_from_seed` derives it. */
 export function hotkey(seed: Uint8Array): Hotkey {
+  if (typeof seed === "string") throw new TypeError(`hotkey takes the seed's 32 bytes, not text${/^0x[0-9a-fA-F]{64}$/.test((seed as string).trim()) ? ': for 0x and 64 hex digits, pass Buffer.from(text.trim().slice(2), "hex")' : ""}.`);
+  if (!(seed instanceof Uint8Array)) throw new TypeError("hotkey takes the seed's 32 bytes, as a Uint8Array.");
+  if (seed.length !== 32) throw new RangeError(`hotkey takes a 32-byte seed, not ${seed.length} bytes${notSeed(seed)}.`);
   const secret = secretFromSeed(seed);
   return { address: ss58(getPublicKey(secret)), sign: (message) => sign(secret, message) };
 }

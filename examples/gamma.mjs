@@ -13,7 +13,7 @@ if (!file) {
 
 try {
   const text = readFileSync(file, "utf8").trim();
-  if (!/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error("the file must hold one 32-byte seed in hex, 0x-prefixed");
+  if (!/^0x[0-9a-fA-F]{64}$/.test(text)) throw new Error(`the file must hold one 32-byte seed in hex, 0x-prefixed${text.startsWith("{") ? ": a Bittensor hotkey file is JSON, and the seed is its secretSeed" : ""}`);
   const auth = { hotkey: hotkey(Buffer.from(text.slice(2), "hex")) };
   const chute = await chuteOf(model);
   const listing = await listInstances({ auth, chute });
